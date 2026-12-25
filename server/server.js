@@ -22,7 +22,10 @@ db.exec(`
     color TEXT NOT NULL,
     pass_salt TEXT NOT NULL,
     pass_hash TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    banned INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0,
+    lock_msg TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS tokens (
     token TEXT PRIMARY KEY,
@@ -37,7 +40,22 @@ db.exec(`
     text TEXT NOT NULL,
     ts INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 0
+  );
 `);
+
+function ensureColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((r) => r.name);
+  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+ensureColumn('users', 'banned', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'locked', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('users', 'lock_msg', "TEXT NOT NULL DEFAULT ''");
 
 const COLORS = [
   '#f472b6', '#fb923c', '#facc15', '#4ade80', '#34d399',
@@ -46,22 +64,38 @@ const COLORS = [
 
 const q = {
   userByName: db.prepare('SELECT * FROM users WHERE name_lower = ?'),
+  userById: db.prepare('SELECT * FROM users WHERE id = ?'),
   insertUser: db.prepare(
     'INSERT INTO users (name, name_lower, color, pass_salt, pass_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)'
   ),
   insertToken: db.prepare('INSERT INTO tokens (token, user_id, created_at) VALUES (?, ?, ?)'),
-  tokenUser: db.prepare(
-    'SELECT u.id, u.name, u.color FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?'
-  ),
+  tokenUser: db.prepare('SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ?'),
   deleteToken: db.prepare('DELETE FROM tokens WHERE token = ?'),
+  deleteUserTokens: db.prepare('DELETE FROM tokens WHERE user_id = ?'),
   insertMessage: db.prepare(
     'INSERT INTO messages (user_id, name, color, text, ts) VALUES (?, ?, ?, ?, ?)'
   ),
   history: db.prepare(
     'SELECT id, user_id AS userId, name, color, text, ts FROM messages ORDER BY id DESC LIMIT ?'
   ),
+  messageExists: db.prepare('SELECT id FROM messages WHERE id = ?'),
+  deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
+  clearMessages: db.prepare('DELETE FROM messages'),
   countUsers: db.prepare('SELECT COUNT(*) AS n FROM users'),
   countMessages: db.prepare('SELECT COUNT(*) AS n FROM messages'),
+  listUsers: db.prepare('SELECT id, name, color, banned, locked, lock_msg, created_at FROM users ORDER BY id'),
+  renameUser: db.prepare('UPDATE users SET name = ?, name_lower = ? WHERE id = ?'),
+  renameUserMessages: db.prepare('UPDATE messages SET name = ? WHERE user_id = ?'),
+  setBanned: db.prepare('UPDATE users SET banned = ? WHERE id = ?'),
+  setLocked: db.prepare('UPDATE users SET locked = ?, lock_msg = ? WHERE id = ?'),
+  userMessageIds: db.prepare('SELECT id FROM messages WHERE user_id = ?'),
+  deleteUserMessages: db.prepare('DELETE FROM messages WHERE user_id = ?'),
+  deleteUserNotices: db.prepare('DELETE FROM notices WHERE user_id = ?'),
+  deleteUser: db.prepare('DELETE FROM users WHERE id = ?'),
+  insertNotice: db.prepare('INSERT INTO notices (user_id, text, created_at, seen) VALUES (?, ?, ?, 0)'),
+  markNoticeSeen: db.prepare('UPDATE notices SET seen = 1 WHERE id = ?'),
+  unseenNotices: db.prepare('SELECT id, text, created_at FROM notices WHERE user_id = ? AND seen = 0 ORDER BY id'),
+  markNoticesSeen: db.prepare('UPDATE notices SET seen = 1 WHERE user_id = ? AND seen = 0'),
 };
 
 function hashPassword(password, salt) {
@@ -120,6 +154,10 @@ function normalizeName(raw) {
   return raw.replace(/\s+/g, ' ').trim();
 }
 
+function cleanText(raw, max) {
+  return typeof raw === 'string' ? raw.replace(/\r\n/g, '\n').trim().slice(0, max) : '';
+}
+
 async function handleRegister(req, res) {
   const body = await readBody(req);
   const name = normalizeName(body.name);
@@ -157,6 +195,9 @@ async function handleLogin(req, res) {
   const userRow = name ? q.userByName.get(name.toLowerCase()) : null;
   if (!userRow || !verifyPassword(password, userRow.pass_salt, userRow.pass_hash)) {
     return sendJson(res, 401, { error: 'שם או סיסמה שגויים' });
+  }
+  if (userRow.banned) {
+    return sendJson(res, 403, { error: 'החשבון שלך נחסם על ידי המנהל' });
   }
   const user = publicUser(userRow);
   const token = crypto.randomBytes(32).toString('hex');
@@ -218,6 +259,184 @@ function broadcast(data, exceptWs) {
   }
 }
 
+function sendWs(ws, data) {
+  try {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
+  } catch {}
+}
+
+function broadcastToUser(userId, data) {
+  const raw = JSON.stringify(data);
+  let delivered = false;
+  for (const c of clients) {
+    if (c.user.id === userId && c.ws.readyState === WebSocket.OPEN) {
+      c.ws.send(raw);
+      delivered = true;
+    }
+  }
+  return delivered;
+}
+
+function closeUserSockets(userId, code, reason) {
+  for (const c of [...clients]) {
+    if (c.user.id === userId) {
+      try {
+        c.ws.close(code, reason);
+      } catch {}
+    }
+  }
+}
+
+function latestMessages(limit) {
+  return q.history.all(limit).reverse().map((row) => ({
+    id: Number(row.id),
+    userId: Number(row.userId),
+    name: row.name,
+    color: row.color,
+    text: row.text,
+    ts: Number(row.ts),
+  }));
+}
+
+function adminUsers() {
+  const online = new Set([...clients].map((c) => c.user.id));
+  return q.listUsers.all().map((r) => ({
+    id: Number(r.id),
+    name: r.name,
+    color: r.color,
+    online: online.has(Number(r.id)),
+    banned: !!r.banned,
+    locked: !!r.locked,
+    lockMsg: r.lock_msg || '',
+    createdAt: Number(r.created_at),
+  }));
+}
+
+function statsData() {
+  return {
+    users: Number(q.countUsers.get().n),
+    messages: Number(q.countMessages.get().n),
+    online: new Set([...clients].map((c) => c.user.id)).size,
+  };
+}
+
+function handleAdmin(client, msg) {
+  const reqId = msg.reqId;
+  const reply = (ok, extra) => sendWs(client.ws, { type: 'admin_result', reqId, ok, ...(extra || {}) });
+
+  const me = q.userById.get(client.user.id);
+  if (!me) return reply(false, { error: 'החשבון לא נמצא' });
+  if (me.banned) return reply(false, { error: 'החשבון חסום' });
+  if (me.locked) return reply(false, { error: 'החשבון נעול' });
+
+  const action = msg.action;
+  const now = Date.now();
+
+  if (action === 'users') return reply(true, { users: adminUsers() });
+  if (action === 'messages') return reply(true, { messages: latestMessages(150) });
+  if (action === 'stats') return reply(true, { stats: statsData() });
+
+  if (action === 'announce' || action === 'clear_messages') {
+    if (action === 'announce') {
+      const text = cleanText(msg.text, 500);
+      if (!text) return reply(false, { error: 'כתוב הודעה' });
+      broadcast({ type: 'notice', text, ts: now }, client.ws);
+      return reply(true);
+    }
+    q.clearMessages.run();
+    broadcast({ type: 'messages_cleared' });
+    return reply(true);
+  }
+
+  if (action === 'delete_message') {
+    const id = Number(msg.id);
+    if (!Number.isInteger(id) || !q.messageExists.get(id)) {
+      return reply(false, { error: 'ההודעה כבר לא קיימת' });
+    }
+    q.deleteMessage.run(id);
+    broadcast({ type: 'message_deleted', id });
+    return reply(true);
+  }
+
+  const targetId = Number(msg.userId);
+  const target = Number.isInteger(targetId) ? q.userById.get(targetId) : null;
+  if (!target) return reply(false, { error: 'המשתמש לא נמצא' });
+
+  if (action === 'notice') {
+    const text = cleanText(msg.text, 500);
+    if (!text) return reply(false, { error: 'כתוב הודעה' });
+    const info = q.insertNotice.run(targetId, text, now);
+    const id = Number(info.lastInsertRowid);
+    const delivered = broadcastToUser(targetId, { type: 'notice', id, text, ts: now });
+    if (delivered) q.markNoticeSeen.run(id);
+    return reply(true, { delivered });
+  }
+
+  if (targetId === me.id) {
+    return reply(false, { error: 'אי אפשר לעשות את זה לחשבון שלך' });
+  }
+
+  if (action === 'rename') {
+    const name = normalizeName(msg.name);
+    if (name.length < 2 || name.length > 20) {
+      return reply(false, { error: 'השם צריך להיות בין 2 ל-20 תווים' });
+    }
+    const other = q.userByName.get(name.toLowerCase());
+    if (other && Number(other.id) !== targetId) {
+      return reply(false, { error: 'השם הזה כבר תפוס' });
+    }
+    try {
+      q.renameUser.run(name, name.toLowerCase(), targetId);
+    } catch {
+      return reply(false, { error: 'השם הזה כבר תפוס' });
+    }
+    q.renameUserMessages.run(name, targetId);
+    for (const c of clients) {
+      if (c.user.id === targetId) c.user.name = name;
+    }
+    broadcast({ type: 'user_renamed', userId: targetId, name });
+    broadcast({ type: 'presence', online: onlineList() });
+    return reply(true);
+  }
+
+  if (action === 'ban') {
+    q.setBanned.run(1, targetId);
+    closeUserSockets(targetId, 4003, 'banned');
+    return reply(true);
+  }
+
+  if (action === 'unban') {
+    q.setBanned.run(0, targetId);
+    return reply(true);
+  }
+
+  if (action === 'lock') {
+    const message = cleanText(msg.message, 500);
+    q.setLocked.run(1, message, targetId);
+    broadcastToUser(targetId, { type: 'locked', message });
+    return reply(true);
+  }
+
+  if (action === 'unlock') {
+    q.setLocked.run(0, '', targetId);
+    broadcastToUser(targetId, { type: 'unlocked' });
+    return reply(true);
+  }
+
+  if (action === 'delete_user') {
+    const ids = q.userMessageIds.all(targetId).map((r) => Number(r.id));
+    q.deleteUserMessages.run(targetId);
+    q.deleteUserTokens.run(targetId);
+    q.deleteUserNotices.run(targetId);
+    q.deleteUser.run(targetId);
+    closeUserSockets(targetId, 4001, 'deleted');
+    if (ids.length) broadcast({ type: 'messages_deleted', ids });
+    return reply(true);
+  }
+
+  return reply(false, { error: 'פעולה לא מוכרת' });
+}
+
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
   const token = url.searchParams.get('token') || '';
@@ -226,21 +445,31 @@ wss.on('connection', (ws, req) => {
     ws.close(4001, 'unauthorized');
     return;
   }
+  if (tokenRow.banned) {
+    ws.close(4003, 'banned');
+    return;
+  }
 
   const user = publicUser(tokenRow);
   const client = { ws, user, alive: true, windowStart: 0, windowCount: 0 };
   clients.add(client);
 
-  const history = q.history.all(200).reverse().map((row) => ({
-    id: Number(row.id),
-    userId: Number(row.userId),
-    name: row.name,
-    color: row.color,
-    text: row.text,
-    ts: Number(row.ts),
+  const notices = q.unseenNotices.all(user.id).map((r) => ({
+    id: Number(r.id),
+    text: r.text,
+    ts: Number(r.created_at),
   }));
+  if (notices.length) q.markNoticesSeen.run(user.id);
 
-  ws.send(JSON.stringify({ type: 'welcome', user, online: onlineList(), history }));
+  ws.send(JSON.stringify({
+    type: 'welcome',
+    user,
+    online: onlineList(),
+    history: latestMessages(200),
+    locked: !!tokenRow.locked,
+    lockMsg: tokenRow.lock_msg || '',
+    notices,
+  }));
   broadcast({ type: 'presence', online: onlineList() }, ws);
 
   ws.on('pong', () => {
@@ -257,15 +486,40 @@ wss.on('connection', (ws, req) => {
     }
 
     if (msg.type === 'ping') {
-      try {
-        ws.send('{"type":"pong"}');
-      } catch {}
+      sendWs(ws, { type: 'pong' });
+      return;
+    }
+    if (msg.type === 'admin') {
+      handleAdmin(client, msg);
       return;
     }
     if (msg.type !== 'send') return;
 
-    const text = typeof msg.text === 'string' ? msg.text.replace(/\r\n/g, '\n').trim() : '';
+    const text = cleanText(msg.text, 2001);
     if (!text || text.length > 2000) return;
+
+    const fresh = q.userById.get(client.user.id);
+    if (!fresh) {
+      try {
+        ws.close(4001, 'unauthorized');
+      } catch {}
+      return;
+    }
+    if (fresh.banned) {
+      try {
+        ws.close(4003, 'banned');
+      } catch {}
+      return;
+    }
+    if (fresh.locked) {
+      sendWs(ws, { type: 'locked', message: fresh.lock_msg || '' });
+      return;
+    }
+
+    if (text.toLowerCase() === 'panel') {
+      sendWs(ws, { type: 'admin_open' });
+      return;
+    }
 
     const now = Date.now();
     if (now - client.windowStart > 5000) {
@@ -274,12 +528,12 @@ wss.on('connection', (ws, req) => {
     }
     if (++client.windowCount > 10) return;
 
-    const info = q.insertMessage.run(user.id, user.name, user.color, text, now);
+    const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, text, now);
     const message = {
       id: Number(info.lastInsertRowid),
-      userId: user.id,
-      name: user.name,
-      color: user.color,
+      userId: Number(fresh.id),
+      name: fresh.name,
+      color: fresh.color,
       text,
       ts: now,
     };

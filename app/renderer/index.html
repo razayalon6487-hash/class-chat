@@ -50,7 +50,7 @@
           <input id="server-url" type="text" placeholder="https://your-server.onrender.com" spellcheck="false">
           <button id="btn-server-save" type="button" class="ghost-btn">שמור</button>
         </div>
-        <p class="hint">אחרי שפרסת את השרת ל-Render, הדבק כאן את הכתובת שקיבלת (למשל https://my-class-chat.onrender.com). לבדיקה מקומית: http://localhost:8080</p>
+        <p class="hint">כתובת השרת של השכבה כבר מוגדרת מראש - אין צורך לשנות כלום. אפשר להחליף אותה כאן אם צריך (למשל שרת מקומי: http://localhost:8080).</p>
       </details>
     </div>
   </section>
@@ -156,6 +156,141 @@
         <button id="btn-clear-image" type="button" class="ghost-btn">חזרה לברירת מחדל</button>
       </div>
       <p class="hint">התמונה נשמרת במחשב שלך ונשארת גם אחרי סגירת האפליקציה.</p>
+    </div>
+  </div>
+
+  <!-- ===== מסך נעילה ===== -->
+  <div id="lock-screen" class="lock-screen hidden">
+    <div class="lock-card glass">
+      <div class="lock-badge">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="10" rx="2.5"/>
+          <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
+          <circle cx="12" cy="16" r="1.3" fill="currentColor"/>
+        </svg>
+      </div>
+      <h2>החשבון שלך ננעל</h2>
+      <p id="lock-msg" class="lock-msg"></p>
+      <p class="lock-hint">כדי לשחרר את החשבון פנה למנהל.</p>
+      <button id="btn-lock-logout" type="button" class="ghost-btn">התנתקות מהחשבון</button>
+    </div>
+  </div>
+
+  <!-- ===== הודעה מהמנהל ===== -->
+  <div id="notice-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass notice-card">
+      <div class="notice-badge">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/>
+          <path d="M14 8.5a5 5 0 0 1 0 7"/>
+          <path d="M17 6a9 9 0 0 1 0 12"/>
+        </svg>
+      </div>
+      <h2>הודעה מהמנהל</h2>
+      <p id="notice-text" class="notice-text"></p>
+      <button id="btn-notice-ok" type="button" class="primary-btn">הבנתי</button>
+    </div>
+  </div>
+
+  <!-- ===== פאנל המנהלים ===== -->
+  <div id="admin-panel" class="admin-panel hidden">
+    <div class="admin-shell glass">
+      <header class="admin-head">
+        <div class="admin-head-title">
+          <div class="admin-shield">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v5c0 4.4-3 8.3-7 9.5C8 19.3 5 15.4 5 11V6l7-3z"/>
+              <path d="M9 11.5l2 2 4-4"/>
+            </svg>
+          </div>
+          <div>
+            <div class="admin-title">פאנל המנהלים</div>
+            <div class="admin-sub">שליטה מלאה על הצ'אט של השכבה</div>
+          </div>
+        </div>
+        <button id="btn-admin-close" class="icon-btn" type="button" title="סגור פאנל" aria-label="סגור פאנל">✕</button>
+      </header>
+
+      <nav class="admin-tabs">
+        <button type="button" class="admin-tab active" data-tab="users">משתמשים</button>
+        <button type="button" class="admin-tab" data-tab="messages">הודעות</button>
+        <button type="button" class="admin-tab" data-tab="general">כללי</button>
+      </nav>
+
+      <div class="admin-body">
+        <section id="admin-sec-users" class="admin-section">
+          <div class="admin-toolbar">
+            <span id="admin-users-summary" class="admin-summary"></span>
+            <button id="btn-admin-refresh" type="button" class="ghost-btn">רענן</button>
+          </div>
+          <div id="admin-users-list" class="admin-users-list"></div>
+        </section>
+
+        <section id="admin-sec-messages" class="admin-section hidden">
+          <div class="admin-toolbar">
+            <span id="admin-messages-summary" class="admin-summary"></span>
+            <button id="btn-admin-clear" type="button" class="ghost-btn danger">נקה את כל הצ'אט</button>
+          </div>
+          <div id="admin-messages-list" class="admin-messages-list"></div>
+        </section>
+
+        <section id="admin-sec-general" class="admin-section hidden">
+          <div class="admin-stats">
+            <div class="stat-card">
+              <div class="stat-num" id="stat-users">0</div>
+              <div class="stat-label">משתמשים</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-num" id="stat-online">0</div>
+              <div class="stat-label">מחוברים עכשיו</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-num" id="stat-messages">0</div>
+              <div class="stat-label">הודעות</div>
+            </div>
+          </div>
+
+          <div class="admin-section-title">פעולות מהירות</div>
+          <div class="admin-actions-row">
+            <button id="btn-admin-announce" type="button" class="pill-btn">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/>
+                <path d="M14 8.5a5 5 0 0 1 0 7"/>
+                <path d="M17 6a9 9 0 0 1 0 12"/>
+              </svg>
+              שלח הודעה לכל המחוברים
+            </button>
+          </div>
+
+          <div class="admin-info">
+            <p><strong>איך נכנסים לפאנל?</strong> פשוט כותבים <code dir="ltr">Panel</code> בצ'אט ולוחצים Enter - ההודעה לא נשלחת לאף אחד והפאנל נפתח מיד.</p>
+            <p><strong>מה אפשר לעשות כאן?</strong> לחסום חשבונות, לנעול אותם עם הודעה משלך, לשנות שמות, לשלוח הודעות על המסך של משתמש מסוים או של כולם, למחוק הודעות מהצ'אט ולמחוק חשבונות.</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== דיאלוג פאנל ===== -->
+  <div id="admin-dialog" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass dialog-card">
+      <div class="modal-head">
+        <h2 id="admin-dialog-title"></h2>
+        <button id="btn-admin-dialog-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p id="admin-dialog-hint" class="dialog-hint hidden"></p>
+      <label class="field" id="admin-dialog-input-wrap">
+        <input id="admin-dialog-input" type="text" maxlength="20" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field hidden" id="admin-dialog-area-wrap">
+        <textarea id="admin-dialog-area" rows="3" maxlength="500"></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button id="admin-dialog-cancel" type="button" class="ghost-btn">ביטול</button>
+        <button id="admin-dialog-ok" type="button" class="primary-btn">אישור</button>
+      </div>
     </div>
   </div>
 

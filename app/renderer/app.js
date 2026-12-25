@@ -29,7 +29,7 @@
     },
   };
 
-  const DEFAULT_SERVER = 'http://localhost:8080';
+  const DEFAULT_SERVER = 'https://class-chat-server-lod9.onrender.com';
   const GROUP_WINDOW_MS = 3 * 60 * 1000;
 
   const BG_PRESETS = [
@@ -60,6 +60,8 @@
     online: [],
     messageIds: new Set(),
     lastRender: { userId: null, ts: 0, dayKey: null },
+    connOnline: false,
+    locked: false,
   };
 
   // ===================== כתובת שרת =====================
@@ -91,7 +93,7 @@
       if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
         throw new Error('השרת לא מגיב כרגע (אולי הוא מתעורר) - נסה שוב בעוד חצי דקה');
       }
-      throw new Error('אין חיבור לשרת - בדוק את כתובת השרת בתחתית המסך');
+      throw new Error('אין חיבור לשרת - נסה שוב בעוד רגע');
     }
     let data = {};
     try {
@@ -252,6 +254,7 @@
 
   function showAuthScreen() {
     closeSocket();
+    resetOverlays();
     $('#chat-screen').classList.add('hidden');
     $('#auth-screen').classList.remove('hidden');
     const lastName = store.get('cc_last_name', '');
@@ -322,15 +325,22 @@
     av.style.background = user.color;
   }
 
-  function resetChatView() {
+  function showEmptyState() {
     const box = $('#messages');
-    box.innerHTML = '';
+    if ($('#empty-state')) return;
     const empty = el('div', 'empty-state');
     empty.id = 'empty-state';
     const icon = el('div', 'empty-icon');
     icon.innerHTML = '<svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3C6.5 3 2 6.9 2 11.7c0 2.6 1.3 5 3.5 6.6-.1 1-.5 2.3-1.5 3.4 1.8-.2 3.5-.9 4.8-1.8 1 .3 2.1.4 3.2.4 5.5 0 10-3.9 10-8.6S17.5 3 12 3z"/></svg>';
     empty.append(icon, el('div', 'empty-title', 'עוד אין הודעות'), el('div', 'empty-sub', 'תהיה הראשון לפתוח את השיחה!'));
     box.appendChild(empty);
+  }
+
+  function resetChatView() {
+    resetOverlays();
+    const box = $('#messages');
+    box.innerHTML = '';
+    showEmptyState();
 
     state.messageIds.clear();
     state.lastRender = { userId: null, ts: 0, dayKey: null };
@@ -427,6 +437,13 @@
         showAuthError('פג התוקף של ההתחברות - התחבר שוב');
         return;
       }
+      if (ev.code === 4003) {
+        state.session = null;
+        store.remove('cc_session');
+        showAuthScreen();
+        showAuthError('החשבון שלך נחסם על ידי המנהל');
+        return;
+      }
       scheduleReconnect();
     };
 
@@ -457,12 +474,39 @@
       for (const msg of data.history || []) appendMessage(msg, false);
       scrollToBottom(true);
       setConnStatus('online', 'מחובר');
-      $('#msg-input').focus();
+      if (data.locked) showLock(data.lockMsg || '');
+      else hideLock();
+      for (const n of data.notices || []) queueNotice(n.text);
+      if (!state.locked) $('#msg-input').focus();
     } else if (data.type === 'message') {
       appendMessage(data.message, true);
     } else if (data.type === 'presence') {
       state.online = data.online || [];
       renderOnline();
+      if (adminState.open) refreshAdminData();
+    } else if (data.type === 'locked') {
+      showLock(data.message || '');
+    } else if (data.type === 'unlocked') {
+      hideLock();
+      toast('החשבון שלך שוחרר מהנעילה');
+    } else if (data.type === 'notice') {
+      queueNotice(data.text);
+    } else if (data.type === 'admin_open') {
+      openAdminPanel();
+    } else if (data.type === 'admin_result') {
+      const cb = adminState.pending.get(data.reqId);
+      if (cb) {
+        adminState.pending.delete(data.reqId);
+        cb(data);
+      }
+    } else if (data.type === 'user_renamed') {
+      onUserRenamed(data.userId, data.name);
+    } else if (data.type === 'message_deleted') {
+      removeMessageNode(data.id);
+    } else if (data.type === 'messages_deleted') {
+      for (const id of data.ids || []) removeMessageNode(id);
+    } else if (data.type === 'messages_cleared') {
+      clearAllMessages();
     }
   }
 
@@ -471,9 +515,53 @@
     st.classList.remove('online', 'offline', 'connecting');
     st.classList.add(kind);
     $('#conn-text').textContent = text;
-    const online = kind === 'online';
-    $('#btn-send').disabled = !online;
-    $('#msg-input').disabled = !online;
+    state.connOnline = kind === 'online';
+    updateComposer();
+  }
+
+  function updateComposer() {
+    const enabled = state.connOnline && !state.locked;
+    $('#btn-send').disabled = !enabled;
+    $('#msg-input').disabled = !enabled;
+  }
+
+  // ===================== נעילה =====================
+
+  function showLock(message) {
+    state.locked = true;
+    $('#lock-msg').textContent = message || 'החשבון שלך ננעל על ידי המנהל.';
+    $('#lock-screen').classList.remove('hidden');
+    closeAdminPanel();
+    updateComposer();
+  }
+
+  function hideLock() {
+    state.locked = false;
+    $('#lock-screen').classList.add('hidden');
+    updateComposer();
+  }
+
+  // ===================== הודעות מהמנהל =====================
+
+  const notices = { queue: [] };
+
+  function queueNotice(text) {
+    if (typeof text !== 'string' || !text.trim()) return;
+    notices.queue.push(text.trim());
+    showNextNotice();
+  }
+
+  function showNextNotice() {
+    if (!$('#notice-modal').classList.contains('hidden')) return;
+    const text = notices.queue.shift();
+    if (text === undefined) return;
+    $('#notice-text').textContent = text;
+    $('#notice-modal').classList.remove('hidden');
+  }
+
+  function dismissNotice() {
+    $('#notice-modal').classList.add('hidden');
+    showNextNotice();
   }
 
   // ===================== תצוגת משתמשים =====================
@@ -528,10 +616,13 @@
 
   function buildMessageNode(msg, mine, grouped) {
     const wrap = el('div', 'msg ' + (mine ? 'mine' : 'other') + (grouped ? ' cont' : ''));
+    wrap.dataset.id = String(msg.id);
+    wrap.dataset.userId = String(msg.userId);
 
     if (!mine && !grouped) {
       const av = el('div', 'avatar', initialOf(msg.name));
       av.style.background = msg.color;
+      av.dataset.userId = String(msg.userId);
       wrap.appendChild(av);
     }
 
@@ -588,6 +679,42 @@
     }
   }
 
+  function removeMessageNode(id) {
+    const num = Number(id);
+    state.messageIds.delete(num);
+    const node = document.querySelector('.msg[data-id="' + num + '"]');
+    if (node) node.remove();
+    if (!document.querySelector('#messages .msg')) {
+      document.querySelectorAll('#messages .day-sep').forEach((n) => n.remove());
+      showEmptyState();
+    }
+  }
+
+  function clearAllMessages() {
+    document.querySelectorAll('#messages .msg, #messages .day-sep').forEach((n) => n.remove());
+    state.messageIds.clear();
+    state.lastRender = { userId: null, ts: 0, dayKey: null };
+    hideNewMsgBtn();
+    showEmptyState();
+  }
+
+  function onUserRenamed(userId, name) {
+    const id = Number(userId);
+    if (!name || !Number.isInteger(id)) return;
+    document.querySelectorAll('.msg[data-user-id="' + id + '"] .msg-name').forEach((n) => {
+      n.textContent = name;
+    });
+    document.querySelectorAll('.msg[data-user-id="' + id + '"] .avatar').forEach((a) => {
+      a.textContent = initialOf(name);
+    });
+    if (state.session && state.session.user && state.session.user.id === id) {
+      state.session.user.name = name;
+      store.set('cc_session', state.session);
+      setChatUser(state.session.user);
+    }
+    if (adminState.open) refreshAdminData();
+  }
+
   function isNearBottom() {
     const box = $('#messages');
     return box.scrollHeight - box.scrollTop - box.clientHeight < 140;
@@ -622,6 +749,7 @@
     const input = $('#msg-input');
     const text = input.value.trim();
     if (!text) return;
+    if (state.locked) return;
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
       toast('אין חיבור לשרת כרגע');
       return;
@@ -632,6 +760,375 @@
     hideNewMsgBtn();
     scrollToBottom(false);
     input.focus();
+  }
+
+  // ===================== פאנל המנהלים =====================
+
+  const ICONS = {
+    pencil: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+    unlock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.5-1.5"/></svg>',
+    ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.7 5.7l12.6 12.6"/></svg>',
+    msg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-3.3A8 8 0 1 1 21 12z"/></svg>',
+    trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>',
+  };
+
+  const adminState = {
+    open: false,
+    tab: 'users',
+    users: [],
+    messages: [],
+    stats: { users: 0, online: 0, messages: 0 },
+    pending: new Map(),
+    seq: 0,
+  };
+
+  function adminRequest(action, params) {
+    return new Promise((resolve) => {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        return resolve({ ok: false, error: 'אין חיבור לשרת' });
+      }
+      const reqId = ++adminState.seq;
+      const timer = setTimeout(() => {
+        adminState.pending.delete(reqId);
+        resolve({ ok: false, error: 'השרת לא הגיב, נסה שוב' });
+      }, 8000);
+      adminState.pending.set(reqId, (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      });
+      state.ws.send(JSON.stringify({ type: 'admin', action, reqId, ...(params || {}) }));
+    });
+  }
+
+  function openAdminPanel() {
+    if (!state.session) return;
+    adminState.open = true;
+    $('#admin-panel').classList.remove('hidden');
+    switchAdminTab(adminState.tab || 'users');
+    refreshAdminData();
+  }
+
+  function closeAdminPanel() {
+    if (!adminState.open) return;
+    adminState.open = false;
+    $('#admin-panel').classList.add('hidden');
+  }
+
+  function switchAdminTab(tab) {
+    adminState.tab = tab;
+    document.querySelectorAll('.admin-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    $('#admin-sec-users').classList.toggle('hidden', tab !== 'users');
+    $('#admin-sec-messages').classList.toggle('hidden', tab !== 'messages');
+    $('#admin-sec-general').classList.toggle('hidden', tab !== 'general');
+  }
+
+  async function refreshAdminData() {
+    const [u, m, s] = await Promise.all([
+      adminRequest('users'),
+      adminRequest('messages'),
+      adminRequest('stats'),
+    ]);
+    if (!adminState.open) return;
+    if (u.ok) {
+      adminState.users = u.users || [];
+      renderAdminUsers();
+    }
+    if (m.ok) {
+      adminState.messages = m.messages || [];
+      renderAdminMessages();
+    }
+    if (s.ok && s.stats) {
+      adminState.stats = s.stats;
+      renderAdminStats();
+    }
+  }
+
+  function renderAdminStats() {
+    $('#stat-users').textContent = String(adminState.stats.users);
+    $('#stat-online').textContent = String(adminState.stats.online);
+    $('#stat-messages').textContent = String(adminState.stats.messages);
+  }
+
+  function admBtn(label, icon, onClick, variant, disabled) {
+    const b = el('button', 'adm-btn' + (variant ? ' ' + variant : ''));
+    b.type = 'button';
+    b.innerHTML = icon;
+    b.appendChild(el('span', '', label));
+    if (disabled) {
+      b.disabled = true;
+    } else {
+      b.addEventListener('click', onClick);
+    }
+    return b;
+  }
+
+  function renderAdminUsers() {
+    const list = $('#admin-users-list');
+    list.innerHTML = '';
+    const me = state.session && state.session.user;
+    const onlineCount = adminState.users.filter((u) => u.online).length;
+    $('#admin-users-summary').textContent = adminState.users.length + ' חשבונות · ' + onlineCount + ' מחוברים';
+    if (!adminState.users.length) {
+      list.appendChild(el('div', 'adm-empty', 'עוד אין חשבונות'));
+      return;
+    }
+    for (const u of adminState.users) {
+      const isSelf = !!me && u.id === me.id;
+      const row = el('div', 'adm-user' + (u.banned ? ' is-banned' : '') + (u.locked ? ' is-locked' : ''));
+
+      const av = el('div', 'avatar', initialOf(u.name));
+      av.style.background = u.color;
+
+      const info = el('div', 'adm-user-info');
+      const nameLine = el('div', 'adm-user-name');
+      nameLine.appendChild(el('span', '', u.name));
+      if (isSelf) nameLine.appendChild(el('span', 'adm-badge me', 'אתה'));
+      nameLine.appendChild(el('span', 'adm-badge ' + (u.online ? 'online' : 'offline'), u.online ? 'מחובר' : 'לא מחובר'));
+      if (u.banned) nameLine.appendChild(el('span', 'adm-badge banned', 'חסום'));
+      if (u.locked) nameLine.appendChild(el('span', 'adm-badge locked', 'נעול'));
+      info.appendChild(nameLine);
+      if (u.locked && u.lockMsg) info.appendChild(el('div', 'adm-user-note', 'הודעת נעילה: ' + u.lockMsg));
+
+      const actions = el('div', 'adm-actions');
+      actions.append(
+        admBtn('שם', ICONS.pencil, () => adminRename(u), null, isSelf),
+        admBtn(u.locked ? 'שחרר' : 'נעל', u.locked ? ICONS.unlock : ICONS.lock, () => adminToggleLock(u), 'warn', isSelf),
+        admBtn(u.banned ? 'בטל חסימה' : 'חסום', ICONS.ban, () => adminToggleBan(u), 'warn', isSelf),
+        admBtn('הודעה למסך', ICONS.msg, () => adminSendNotice(u)),
+        admBtn('מחק', ICONS.trash, () => adminDeleteUser(u), 'danger', isSelf)
+      );
+      row.append(av, info, actions);
+      list.appendChild(row);
+    }
+  }
+
+  function renderAdminMessages() {
+    const list = $('#admin-messages-list');
+    list.innerHTML = '';
+    const count = adminState.messages.length;
+    $('#admin-messages-summary').textContent = count ? count + ' הודעות אחרונות' : '';
+    if (!count) {
+      list.appendChild(el('div', 'adm-empty', 'אין הודעות בצ\'אט'));
+      return;
+    }
+    for (const m of adminState.messages) {
+      const row = el('div', 'adm-msg');
+      const body = el('div', 'adm-msg-body');
+      const head = el('div', 'adm-msg-head');
+      const av = el('div', 'avatar avatar-sm', initialOf(m.name));
+      av.style.background = m.color;
+      const who = el('span', 'adm-msg-name', m.name);
+      who.style.color = m.color;
+      head.append(av, who, el('span', 'adm-msg-time', fmtTime(m.ts)));
+      body.append(head, el('div', 'adm-msg-text', m.text));
+      row.append(body, admBtn('מחק', ICONS.trash, () => adminDeleteMessage(m), 'danger'));
+      list.appendChild(row);
+    }
+  }
+
+  let adminDialogResolve = null;
+
+  function openAdminDialog(opts) {
+    return new Promise((resolve) => {
+      adminDialogResolve = resolve;
+      $('#admin-dialog-title').textContent = opts.title || '';
+      const hint = $('#admin-dialog-hint');
+      hint.textContent = opts.hint || '';
+      hint.classList.toggle('hidden', !opts.hint);
+
+      const useInput = opts.input !== false && !opts.multiline;
+      const useArea = !!opts.multiline;
+      $('#admin-dialog-input-wrap').classList.toggle('hidden', !useInput);
+      $('#admin-dialog-area-wrap').classList.toggle('hidden', !useArea);
+
+      const input = $('#admin-dialog-input');
+      input.value = useInput && typeof opts.value === 'string' ? opts.value : '';
+      input.placeholder = useInput ? opts.placeholder || '' : '';
+      input.maxLength = opts.maxlength || 20;
+
+      const area = $('#admin-dialog-area');
+      area.value = useArea && typeof opts.value === 'string' ? opts.value : '';
+      area.placeholder = useArea ? opts.placeholder || '' : '';
+      area.maxLength = opts.maxlength || 500;
+
+      const ok = $('#admin-dialog-ok');
+      ok.textContent = opts.confirmText || 'אישור';
+      ok.classList.toggle('danger', !!opts.danger);
+
+      $('#admin-dialog').classList.remove('hidden');
+      if (useInput) {
+        input.focus();
+        input.select();
+      } else if (useArea) {
+        area.focus();
+      } else {
+        ok.focus();
+      }
+    });
+  }
+
+  function closeAdminDialog(result) {
+    $('#admin-dialog').classList.add('hidden');
+    const resolve = adminDialogResolve;
+    adminDialogResolve = null;
+    if (resolve) resolve(result);
+  }
+
+  function submitAdminDialog() {
+    let val = '';
+    if (!$('#admin-dialog-input-wrap').classList.contains('hidden')) {
+      val = $('#admin-dialog-input').value;
+    } else if (!$('#admin-dialog-area-wrap').classList.contains('hidden')) {
+      val = $('#admin-dialog-area').value;
+    }
+    closeAdminDialog(val.trim());
+  }
+
+  async function adminRename(u) {
+    const val = await openAdminDialog({
+      title: 'שינוי שם',
+      hint: 'השם החדש של ' + u.name + ':',
+      value: u.name,
+      maxlength: 20,
+      confirmText: 'שנה שם',
+    });
+    if (val === null) return;
+    const name = val.replace(/\s+/g, ' ').trim();
+    if (name.length < 2 || name.length > 20) return toast('השם צריך להיות בין 2 ל-20 תווים');
+    if (name === u.name) return;
+    const res = await adminRequest('rename', { userId: u.id, name });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי לשנות שם');
+    toast('השם שונה ל-' + name);
+    refreshAdminData();
+  }
+
+  async function adminToggleLock(u) {
+    if (u.locked) {
+      const res = await adminRequest('unlock', { userId: u.id });
+      if (!res.ok) return toast(res.error || 'לא הצלחתי');
+      toast(u.name + ' שוחרר מהנעילה');
+      return refreshAdminData();
+    }
+    const val = await openAdminDialog({
+      title: 'נעילת חשבון',
+      hint: u.name + ' לא יוכל לכתוב בצ\'אט ולא לפתוח את הפאנל, ויראה על המסך את ההודעה שתכתוב.',
+      placeholder: 'הודעה שתוצג על המסך (לא חובה)',
+      multiline: true,
+      maxlength: 500,
+      confirmText: 'נעל את החשבון',
+      danger: true,
+    });
+    if (val === null) return;
+    const res = await adminRequest('lock', { userId: u.id, message: val });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast(u.name + ' ננעל');
+    refreshAdminData();
+  }
+
+  async function adminToggleBan(u) {
+    if (u.banned) {
+      const res = await adminRequest('unban', { userId: u.id });
+      if (!res.ok) return toast(res.error || 'לא הצלחתי');
+      toast(u.name + ' שוחרר מהחסימה');
+      return refreshAdminData();
+    }
+    const val = await openAdminDialog({
+      title: 'חסימת חשבון',
+      hint: u.name + ' ייחסם מיד ויועף מהצ\'אט, ולא יוכל להתחבר עד שתבטל את החסימה.',
+      input: false,
+      confirmText: 'חסום',
+      danger: true,
+    });
+    if (val === null) return;
+    const res = await adminRequest('ban', { userId: u.id });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast(u.name + ' נחסם');
+    refreshAdminData();
+  }
+
+  async function adminSendNotice(u) {
+    const val = await openAdminDialog({
+      title: 'הודעה על המסך',
+      hint: 'ההודעה תוצג על המסך של ' + u.name + '.',
+      placeholder: 'כתוב את ההודעה...',
+      multiline: true,
+      maxlength: 500,
+      confirmText: 'שלח הודעה',
+    });
+    if (val === null) return;
+    if (!val) return toast('כתוב הודעה');
+    const res = await adminRequest('notice', { userId: u.id, text: val });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast(res.delivered
+      ? 'ההודעה הוצגה על המסך של ' + u.name
+      : u.name + ' לא מחובר - ההודעה תוצג כשיתחבר');
+  }
+
+  async function adminDeleteUser(u) {
+    const val = await openAdminDialog({
+      title: 'מחיקת חשבון',
+      hint: 'למחוק לצמיתות את ' + u.name + ' ואת כל ההודעות שלו? אי אפשר לבטל את זה.',
+      input: false,
+      confirmText: 'מחק חשבון',
+      danger: true,
+    });
+    if (val === null) return;
+    const res = await adminRequest('delete_user', { userId: u.id });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast('החשבון נמחק');
+    refreshAdminData();
+  }
+
+  async function adminDeleteMessage(m) {
+    const res = await adminRequest('delete_message', { id: m.id });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast('ההודעה נמחקה');
+    refreshAdminData();
+  }
+
+  async function adminClearChat() {
+    const val = await openAdminDialog({
+      title: 'ניקוי הצ\'אט',
+      hint: 'למחוק את כל ההודעות של כולם? אי אפשר לבטל את זה.',
+      input: false,
+      confirmText: 'מחק הכל',
+      danger: true,
+    });
+    if (val === null) return;
+    const res = await adminRequest('clear_messages');
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast('כל ההודעות נמחקו');
+    refreshAdminData();
+  }
+
+  async function adminAnnounce() {
+    const val = await openAdminDialog({
+      title: 'הודעה לכולם',
+      hint: 'ההודעה תוצג על המסך של כל מי שמחובר עכשיו.',
+      placeholder: 'כתוב את ההודעה...',
+      multiline: true,
+      maxlength: 500,
+      confirmText: 'שלח לכולם',
+    });
+    if (val === null) return;
+    if (!val) return toast('כתוב הודעה');
+    const res = await adminRequest('announce', { text: val });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast('ההודעה נשלחה לכל המחוברים');
+  }
+
+  function resetOverlays() {
+    state.locked = false;
+    $('#lock-screen').classList.add('hidden');
+    $('#admin-dialog').classList.add('hidden');
+    adminDialogResolve = null;
+    closeAdminPanel();
+    notices.queue = [];
+    $('#notice-modal').classList.add('hidden');
+    for (const cb of adminState.pending.values()) cb({ ok: false, error: 'ההתחברות נותקה' });
+    adminState.pending.clear();
+    updateComposer();
   }
 
   // ===================== חיווט אירועים =====================
@@ -663,9 +1160,6 @@
     $('#btn-theme').addEventListener('click', openTheme);
     $('#btn-theme-close').addEventListener('click', closeTheme);
     document.querySelector('.modal-backdrop').addEventListener('click', closeTheme);
-    document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') closeTheme();
-    });
 
     $('#custom-color').addEventListener('input', (ev) => {
       setBackground({ type: 'color', color: ev.target.value });
@@ -676,6 +1170,35 @@
     });
 
     $('#btn-logout').addEventListener('click', logout);
+    $('#btn-lock-logout').addEventListener('click', logout);
+    $('#btn-notice-ok').addEventListener('click', dismissNotice);
+
+    document.querySelectorAll('.admin-tab').forEach((b) => {
+      b.addEventListener('click', () => switchAdminTab(b.dataset.tab));
+    });
+    $('#btn-admin-close').addEventListener('click', closeAdminPanel);
+    $('#btn-admin-refresh').addEventListener('click', refreshAdminData);
+    $('#btn-admin-clear').addEventListener('click', adminClearChat);
+    $('#btn-admin-announce').addEventListener('click', adminAnnounce);
+
+    $('#btn-admin-dialog-x').addEventListener('click', () => closeAdminDialog(null));
+    $('#admin-dialog-cancel').addEventListener('click', () => closeAdminDialog(null));
+    $('#admin-dialog-ok').addEventListener('click', submitAdminDialog);
+    document.querySelector('#admin-dialog .modal-backdrop').addEventListener('click', () => closeAdminDialog(null));
+    $('#admin-dialog-input').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing) {
+        ev.preventDefault();
+        submitAdminDialog();
+      }
+    });
+
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      if (!$('#admin-dialog').classList.contains('hidden')) return closeAdminDialog(null);
+      if (!$('#notice-modal').classList.contains('hidden')) return dismissNotice();
+      if (!$('#admin-panel').classList.contains('hidden')) return closeAdminPanel();
+      closeTheme();
+    });
 
     $('#new-msg-btn').addEventListener('click', () => {
       hideNewMsgBtn();

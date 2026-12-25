@@ -1,7 +1,7 @@
 {
   "name": "class-chat",
   "productName": "ClassChat",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Class chat desktop app",
   "author": "ClassChat",
   "main": "main.js",
