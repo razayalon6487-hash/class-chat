@@ -39,8 +39,24 @@
 
   const DEFAULT_SERVER = 'https://class-chat-server-lod9.onrender.com';
   const PANEL_OWNER_NAME = 'justraz';
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.3.0';
   const GROUP_WINDOW_MS = 3 * 60 * 1000;
+
+  const TTL_OPTIONS = [
+    { ms: 0, label: 'בלי מחיקה אוטומטית', short: '', ico: '🚫' },
+    { ms: 30000, label: '30 שניות', short: '30 שנ׳', ico: '⏱' },
+    { ms: 60000, label: 'דקה', short: 'דקה', ico: '⏱' },
+    { ms: 300000, label: '5 דקות', short: '5 דק׳', ico: '⏱' },
+    { ms: 3600000, label: 'שעה', short: 'שעה', ico: '⏱' },
+    { ms: 86400000, label: '24 שעות', short: '24 שע׳', ico: '⏱' },
+  ];
+
+  const STICKER_LIST = [
+    '😂', '🤣', '😎', '🥳', '😱', '🤯', '😍', '🥰', '😴', '🤡', '👻', '💀',
+    '🔥', '💯', '🎉', '❤️', '💔', '👍', '👎', '🙏', '🤝', '💪', '🍿', '🥜',
+    '🍕', '⚽', '🚀', '✨', '🌈', '🎯', '😭', '🤔', '😏', '🫠', '🤩', '😇',
+    '🤑', '👑', '🐐', '🧠', '🫡', '🤗', '😤', '🫣', '🥶', '🤪', '😜', '🥲',
+  ];
 
   const BG_PRESETS = [
     { id: 'default', label: 'לילה', css: 'radial-gradient(at 18% 18%, rgba(64,72,168,.85) 0, transparent 52%), radial-gradient(at 82% 12%, rgba(126,64,190,.7) 0, transparent 55%), radial-gradient(at 50% 95%, rgba(18,92,140,.75) 0, transparent 58%), #0b1020' },
@@ -91,6 +107,20 @@
     recPending: false,
     serverVersion: null,
     warnAnnounced: false,
+    // v1.3
+    msgCache: new Map(),
+    reads: new Map(),
+    readSent: new Set(),
+    favoriteIds: [],
+    scheduled: [],
+    replyTarget: null,
+    editing: null,
+    ttlMs: 0,
+    mention: { open: false, items: [], index: 0, start: 0, end: 0, query: '' },
+    searchReqId: 0,
+    searchPending: false,
+    readsFor: null,
+    deleteTarget: null,
   };
 
   function myId() {
@@ -486,6 +516,22 @@
     state.polls = [];
     state.chatPollIds.clear();
     state.reactions.clear();
+    state.msgCache.clear();
+    state.reads.clear();
+    state.readSent.clear();
+    state.favoriteIds = [];
+    state.scheduled = [];
+    state.replyTarget = null;
+    state.editing = null;
+    state.ttlMs = 0;
+    state.searchReqId = 0;
+    state.searchPending = false;
+    state.readsFor = null;
+    state.deleteTarget = null;
+    state.mention = { open: false, items: [], index: 0, start: 0, end: 0, query: '' };
+    hideMentionPop();
+    renderComposerBanner();
+    renderTtlButton();
     state.serverVersion = null;
     state.warnAnnounced = false;
     state.recPending = false;
@@ -646,6 +692,12 @@
     return false;
   }
 
+  function requireV13Server() {
+    if (serverAtLeast('1.3.0')) return true;
+    toast('השרת לא מעודכן - צריך לעדכן את השרת כדי להשתמש בתכונה הזאת');
+    return false;
+  }
+
   // ===================== עדכון חדש =====================
 
   const noticedVersions = new Set();
@@ -715,6 +767,15 @@
       state.roles = data.roles || [];
       state.userRoles = data.userRoles || {};
       state.reactions.clear();
+      state.favoriteIds = Array.isArray(data.favoriteIds) ? data.favoriteIds.map(Number) : [];
+      state.scheduled = Array.isArray(data.scheduled) ? data.scheduled : [];
+      state.readSent.clear();
+      state.replyTarget = null;
+      state.editing = null;
+      hideMentionPop();
+      renderComposerBanner();
+      renderTtlButton();
+      buildSearchUsers();
       state.polls = (data.polls || []).map(normalizePoll);
       state.online = data.online || [];
       renderOnline();
@@ -728,6 +789,8 @@
           const msg = item.msg;
           if (state.messageIds.has(msg.id)) {
             state.reactions.set(Number(msg.id), Array.isArray(msg.reactions) ? msg.reactions : []);
+            state.reads.set(Number(msg.id), Array.isArray(msg.reads) ? msg.reads : []);
+            state.msgCache.set(Number(msg.id), msg);
             const row = document.querySelector('.msg[data-id="' + Number(msg.id) + '"] .reactions');
             if (row) fillReactionsRow(row, msg.id);
           } else {
@@ -740,6 +803,11 @@
         }
       }
       scrollToBottom(true);
+      refreshReadStatusVisibility();
+      refreshFavoriteButtons();
+      if (favoritesModalOpen()) renderFavoritesList();
+      if (scheduleModalOpen()) renderScheduledList();
+      scheduleReads();
       setConnStatus('online', 'מחובר');
       if (data.locked) showLock(data.lockMsg || '');
       else hideLock();
@@ -747,6 +815,24 @@
       if (!state.locked) $('#msg-input').focus();
     } else if (data.type === 'message') {
       appendMessage(data.message, true);
+      const m = data.message;
+      if (m && m.userId !== myId() && Array.isArray(m.mentions) && m.mentions.map(Number).includes(Number(myId()))) {
+        toast('🔔 ' + m.name + ' תייג אותך');
+      }
+    } else if (data.type === 'message_edited') {
+      onMessageEdited(data);
+    } else if (data.type === 'message_hidden') {
+      removeMessageNode(data.id);
+    } else if (data.type === 'reads_update') {
+      onReadsUpdate(data.reads);
+    } else if (data.type === 'favorites_update') {
+      state.favoriteIds = Array.isArray(data.favoriteIds) ? data.favoriteIds.map(Number) : [];
+      refreshFavoriteButtons();
+    } else if (data.type === 'scheduled_update') {
+      state.scheduled = Array.isArray(data.items) ? data.items : [];
+      if (scheduleModalOpen()) renderScheduledList();
+    } else if (data.type === 'search_results') {
+      renderSearchResults(Array.isArray(data.items) ? data.items : [], data.reqId);
     } else if (data.type === 'presence') {
       state.online = data.online || [];
       renderOnline();
@@ -820,6 +906,9 @@
     $('#msg-input').disabled = !enabled;
     $('#btn-mic').disabled = !enabled;
     $('#btn-more').disabled = !enabled;
+    const ttlBtn = $('#btn-ttl');
+    if (ttlBtn) ttlBtn.disabled = !enabled;
+    if (!enabled) hideMentionPop();
     if (!enabled && state.rec) stopRecording(true);
   }
 
@@ -1122,6 +1211,220 @@
     return bubble;
   }
 
+  // ===================== תצוגת הודעה (גרסה 1.3) =====================
+
+  function snippetOf(msg, max) {
+    if (!msg) return '';
+    let s = '';
+    if (msg.kind === 'voice') s = '🎙️ הודעה קולית';
+    else if (msg.kind === 'image') s = '🖼️ תמונה';
+    else if (msg.kind === 'file') s = '📎 ' + (msg.fileName || 'קובץ');
+    else if (msg.kind === 'sticker') s = msg.text || 'מדבקה';
+    else s = msg.text || '';
+    return s.replace(/\s+/g, ' ').trim().slice(0, max || 80);
+  }
+
+  function ttlShortLabel(ms) {
+    const o = TTL_OPTIONS.filter((x) => x.ms > 0).find((x) => x.ms === Number(ms));
+    if (o) return o.short;
+    const sec = Math.max(1, Math.round(Number(ms) / 1000));
+    return sec >= 60 ? Math.round(sec / 60) + ' דק׳' : sec + ' שנ׳';
+  }
+
+  function fmtDateTime(ts) {
+    const n = Number(ts);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    const d = new Date(n);
+    const opts = { day: 'numeric', month: 'short' };
+    if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+    return d.toLocaleDateString('he-IL', opts) + ' ' + fmtTime(n);
+  }
+
+  function isFavorite(id) {
+    return state.favoriteIds.includes(Number(id));
+  }
+
+  function isAdminMe() {
+    const me = state.session && state.session.user;
+    return !!(me && me.isAdmin);
+  }
+
+  function buildMentionFragment(text, mentionIds) {
+    const frag = document.createDocumentFragment();
+    const raw = String(text || '');
+    const names = [];
+    for (const id of mentionIds || []) {
+      const u = state.users.get(Number(id));
+      if (u && u.name) names.push(u.name);
+    }
+    if (!names.length) {
+      frag.appendChild(document.createTextNode(raw));
+      return frag;
+    }
+    names.sort((a, b) => b.length - a.length);
+    const lower = raw.toLowerCase();
+    const marks = [];
+    const used = [];
+    const beforeRe = /[\s([{,;:!?"'\-]/;
+    const afterRe = /[\s)\]},.!?;:'"\-]/;
+    for (const name of names) {
+      const needle = '@' + name.toLowerCase();
+      let from = 0;
+      while (true) {
+        const idx = lower.indexOf(needle, from);
+        if (idx < 0) break;
+        const end = idx + needle.length;
+        const beforeOk = idx === 0 || beforeRe.test(raw[idx - 1]);
+        const afterOk = end >= raw.length || afterRe.test(raw[end]);
+        if (beforeOk && afterOk && !used.some(([a, b]) => idx < b && end > a)) {
+          used.push([idx, end]);
+          marks.push({ start: idx, end });
+          break;
+        }
+        from = idx + 1;
+      }
+    }
+    if (!marks.length) {
+      frag.appendChild(document.createTextNode(raw));
+      return frag;
+    }
+    marks.sort((a, b) => a.start - b.start);
+    let pos = 0;
+    for (const m of marks) {
+      if (m.start > pos) frag.appendChild(document.createTextNode(raw.slice(pos, m.start)));
+      frag.appendChild(el('span', 'mention', raw.slice(m.start, m.end)));
+      pos = m.end;
+    }
+    if (pos < raw.length) frag.appendChild(document.createTextNode(raw.slice(pos)));
+    return frag;
+  }
+
+  function jumpToMessage(id) {
+    const num = Number(id);
+    if (!Number.isInteger(num)) return false;
+    const node = document.querySelector('#messages .msg[data-id="' + num + '"]');
+    if (!node) {
+      toast('ההודעה המקורית כבר לא זמינה');
+      return false;
+    }
+    node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    node.classList.remove('flash');
+    void node.offsetWidth;
+    node.classList.add('flash');
+    setTimeout(() => node.classList.remove('flash'), 1500);
+    return true;
+  }
+
+  function buildReplyQuote(msg) {
+    if (!msg.replyTo) return null;
+    const q = el('div', 'reply-quote');
+    q.title = 'לחצו כדי להגיע להודעה המקורית';
+    q.append(el('div', 'reply-quote-name', msg.replyName || 'הודעה'), el('div', 'reply-quote-text', msg.replySnippet || ''));
+    q.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      jumpToMessage(msg.replyTo);
+    });
+    return q;
+  }
+
+  function readsOf(id) {
+    const list = state.reads.get(Number(id));
+    if (Array.isArray(list)) return list;
+    const cached = state.msgCache.get(Number(id));
+    return cached && Array.isArray(cached.reads) ? cached.reads : [];
+  }
+
+  function readersText(list) {
+    return list.length ? 'נקרא על ידי ' + list.length : 'נשלח';
+  }
+
+  function updateReadStatusEl(id) {
+    const num = Number(id);
+    const btn = document.querySelector('#messages .msg[data-id="' + num + '"] .read-status');
+    if (!btn) return;
+    const list = readsOf(num);
+    btn.classList.toggle('seen', list.length > 0);
+    const check = btn.querySelector('.rs-check');
+    if (check) check.textContent = list.length ? '✓✓' : '✓';
+    const txt = btn.querySelector('.rs-text');
+    if (txt) txt.textContent = readersText(list);
+  }
+
+  function buildReadStatus(msg) {
+    const list = readsOf(msg.id);
+    const btn = el('button', 'read-status' + (list.length ? ' seen' : ''));
+    btn.type = 'button';
+    btn.title = 'לחצו לצפייה במי קרא את ההודעה';
+    btn.append(el('span', 'rs-check', list.length ? '✓✓' : '✓'), el('span', 'rs-text', readersText(list)));
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openReadsModal(msg.id);
+    });
+    return btn;
+  }
+
+  function refreshReadStatusVisibility() {
+    const nodes = [...document.querySelectorAll('#messages .msg.mine')];
+    for (const node of nodes) {
+      const next = node.nextElementSibling;
+      const hide = !!(next && next.classList.contains('msg') && next.classList.contains('mine'));
+      const rs = node.querySelector('.read-status');
+      if (rs) rs.classList.toggle('hidden', hide);
+    }
+  }
+
+  function buildTtlChip(msg) {
+    const total = Math.max(0, Number(msg.expiresAt) - Number(msg.ts));
+    const chip = el('span', 'ttl-chip', '⏱ ' + ttlShortLabel(total));
+    chip.title = 'ההודעה תימחק אוטומטית';
+    return chip;
+  }
+
+  function msgActBtn(cls, text, title, onClick) {
+    const b = el('button', 'msg-act ' + cls, text);
+    b.type = 'button';
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      onClick();
+    });
+    return b;
+  }
+
+  function buildMsgActions(msg, mine) {
+    const acts = el('div', 'msg-actions');
+    acts.appendChild(msgActBtn('act-reply', '↩', 'השב להודעה', () => setReplyTarget(msg)));
+    if (mine && (msg.kind === 'text' || !msg.kind)) {
+      acts.appendChild(msgActBtn('act-edit', '✏️', 'ערוך הודעה', () => startEditMessage(msg)));
+    }
+    const favOn = isFavorite(msg.id);
+    acts.appendChild(msgActBtn('act-fav' + (favOn ? ' on' : ''), favOn ? '⭐' : '☆', favOn ? 'הסר ממועדפים' : 'שמור במועדפים', () => toggleFavorite(msg.id)));
+    acts.appendChild(msgActBtn('act-del', '🗑️', 'מחק הודעה', () => openDeleteMsgModal(msg, mine)));
+    return acts;
+  }
+
+  function buildBubble(msg) {
+    if (msg.kind === 'voice' && msg.audio) return buildVoiceBubble(msg);
+    if (msg.kind === 'image' && msg.file) return buildImageBubble(msg);
+    if (msg.kind === 'file' && msg.file) return buildFileBubble(msg);
+    if (msg.kind === 'sticker' && msg.text) {
+      const bubble = el('div', 'bubble sticker-bubble');
+      bubble.appendChild(el('span', 'sticker-emoji', msg.text));
+      if (msg.expiresAt > 0) bubble.appendChild(buildTtlChip(msg));
+      bubble.appendChild(el('span', 'bubble-time', fmtTime(msg.ts)));
+      return bubble;
+    }
+    const bubble = el('div', 'bubble');
+    const textEl = el('span', 'bubble-text');
+    textEl.appendChild(buildMentionFragment(msg.text, msg.mentions));
+    bubble.appendChild(textEl);
+    if (msg.editedAt) bubble.appendChild(el('span', 'edited-tag', '(נערך)'));
+    if (msg.expiresAt > 0) bubble.appendChild(buildTtlChip(msg));
+    bubble.appendChild(el('span', 'bubble-time', fmtTime(msg.ts)));
+    return bubble;
+  }
+
   function buildMessageNode(msg, mine, grouped) {
     const wrap = el('div', 'msg ' + (mine ? 'mine' : 'other') + (grouped ? ' cont' : ''));
     wrap.dataset.id = String(msg.id);
@@ -1147,28 +1450,115 @@
       body.appendChild(meta);
     }
 
-    if (msg.kind === 'voice' && msg.audio) {
-      body.appendChild(buildVoiceBubble(msg));
-    } else if (msg.kind === 'image' && msg.file) {
-      body.appendChild(buildImageBubble(msg));
-    } else if (msg.kind === 'file' && msg.file) {
-      body.appendChild(buildFileBubble(msg));
-    } else {
-      const bubble = el('div', 'bubble');
-      bubble.appendChild(el('span', 'bubble-text', msg.text));
-      bubble.appendChild(el('span', 'bubble-time', fmtTime(msg.ts)));
-      body.appendChild(bubble);
-    }
+    const row = el('div', 'msg-row');
+    const col = el('div', 'msg-bubble-col');
+    const quote = buildReplyQuote(msg);
+    if (quote) col.appendChild(quote);
+    col.appendChild(buildBubble(msg));
+    row.append(col, buildMsgActions(msg, mine));
+    body.appendChild(row);
     body.appendChild(buildReactionsRow(msg.id));
+    if (mine) body.appendChild(buildReadStatus(msg));
     wrap.appendChild(body);
     return wrap;
+  }
+
+  function refreshMessageNode(id) {
+    const num = Number(id);
+    const msg = state.msgCache.get(num);
+    const node = document.querySelector('#messages .msg[data-id="' + num + '"]');
+    if (!msg || !node) return;
+    const grouped = node.classList.contains('cont');
+    const fresh = buildMessageNode(msg, msg.userId === myId(), grouped);
+    node.replaceWith(fresh);
+    refreshReadStatusVisibility();
+  }
+
+  function refreshFavoriteButtons() {
+    document.querySelectorAll('#messages .msg').forEach((node) => {
+      const id = Number(node.dataset.id);
+      const btn = node.querySelector('.act-fav');
+      if (!btn) return;
+      const on = isFavorite(id);
+      btn.classList.toggle('on', on);
+      btn.textContent = on ? '⭐' : '☆';
+      btn.title = on ? 'הסר ממועדפים' : 'שמור במועדפים';
+    });
+    if (favoritesModalOpen()) renderFavoritesList();
+  }
+
+  function onMessageEdited(data) {
+    const id = Number(data.id);
+    const msg = state.msgCache.get(id);
+    if (!msg) return;
+    const myNum = Number(myId());
+    const wasMentioned = (msg.mentions || []).map(Number).includes(myNum);
+    const newMentions = Array.isArray(data.mentions) ? data.mentions.map(Number) : [];
+    msg.text = data.text;
+    msg.editedAt = data.editedAt;
+    msg.mentions = newMentions;
+    refreshMessageNode(id);
+    if (state.replyTarget && state.replyTarget.id === id) {
+      state.replyTarget.snippet = snippetOf(msg);
+      renderComposerBanner();
+    }
+    if (!wasMentioned && newMentions.includes(myNum) && Number(msg.userId) !== myNum) {
+      toast('🔔 ' + msg.name + ' תייג אותך');
+    }
+  }
+
+  function onReadsUpdate(reads) {
+    const map = reads && typeof reads === 'object' ? reads : {};
+    for (const key of Object.keys(map)) {
+      const id = Number(key);
+      const list = Array.isArray(map[key]) ? map[key] : [];
+      state.reads.set(id, list);
+      const cached = state.msgCache.get(id);
+      if (cached) cached.reads = list;
+      updateReadStatusEl(id);
+    }
+    if (state.readsFor && map[state.readsFor]) renderReadsList();
+  }
+
+  // ===================== סימון נקרא =====================
+
+  let readTimer = null;
+
+  function scheduleReads() {
+    if (readTimer) clearTimeout(readTimer);
+    readTimer = setTimeout(flushReads, 350);
+  }
+
+  function flushReads() {
+    readTimer = null;
+    if (!state.session || state.locked || !canSend()) return;
+    if (!serverAtLeast('1.3.0')) return;
+    if (document.hidden) return;
+    const box = $('#messages');
+    if (!box) return;
+    const br = box.getBoundingClientRect();
+    if (br.height <= 0) return;
+    const ids = [];
+    for (const node of box.querySelectorAll('.msg.other')) {
+      const id = Number(node.dataset.id);
+      if (!Number.isInteger(id) || state.readSent.has(id)) continue;
+      const r = node.getBoundingClientRect();
+      if (r.bottom > br.top && r.top < br.bottom) ids.push(id);
+      if (ids.length >= 200) break;
+    }
+    if (!ids.length) return;
+    for (const id of ids) state.readSent.add(id);
+    state.ws.send(JSON.stringify({ type: 'mark_read', ids }));
   }
 
   function appendMessage(msg, live) {
     if (!msg || state.messageIds.has(msg.id)) return;
     if (!state.session || !state.session.user) return;
-    state.messageIds.add(msg.id);
-    state.reactions.set(Number(msg.id), Array.isArray(msg.reactions) ? msg.reactions : []);
+    const id = Number(msg.id);
+    state.messageIds.add(id);
+    state.reactions.set(id, Array.isArray(msg.reactions) ? msg.reactions : []);
+    state.reads.set(id, Array.isArray(msg.reads) ? msg.reads : []);
+    state.msgCache.set(id, msg);
 
     const box = $('#messages');
     const empty = $('#empty-state');
@@ -1191,6 +1581,7 @@
     box.appendChild(buildMessageNode(msg, mine, grouped));
     state.lastRender.userId = msg.userId;
     state.lastRender.ts = msg.ts;
+    refreshReadStatusVisibility();
 
     if (live) {
       if (wasNearBottom) {
@@ -1198,6 +1589,7 @@
       } else if (!mine) {
         showNewMsgBtn();
       }
+      if (!mine) scheduleReads();
     }
   }
 
@@ -1205,6 +1597,12 @@
     const num = Number(id);
     state.messageIds.delete(num);
     state.reactions.delete(num);
+    state.reads.delete(num);
+    state.msgCache.delete(num);
+    if (state.favoriteIds.includes(num)) state.favoriteIds = state.favoriteIds.filter((x) => x !== num);
+    if (state.editing && state.editing.id === num) cancelEditMessage();
+    if (state.replyTarget && state.replyTarget.id === num) clearReplyTarget();
+    if (state.readsFor === num) closeReadsModal();
     const box = $('#messages');
     const node = box.querySelector('.msg[data-id="' + num + '"]');
     const all = box.querySelectorAll('.msg');
@@ -1215,15 +1613,26 @@
       box.querySelectorAll('.day-sep').forEach((n) => n.remove());
       state.lastRender = { userId: null, ts: 0, dayKey: null };
       showEmptyState();
+    } else {
+      refreshReadStatusVisibility();
     }
+    refreshFavoriteButtons();
   }
 
   function clearAllMessages() {
     document.querySelectorAll('#messages .msg, #messages .day-sep').forEach((n) => n.remove());
     state.messageIds.clear();
     state.reactions.clear();
+    state.msgCache.clear();
+    state.reads.clear();
+    state.readSent.clear();
+    state.favoriteIds = [];
     state.lastRender = { userId: null, ts: 0, dayKey: null };
     hideNewMsgBtn();
+    cancelEditMessage();
+    clearReplyTarget();
+    if (favoritesModalOpen()) renderFavoritesList();
+    if (state.readsFor) renderReadsList();
     if (!document.querySelector('#messages .poll-msg')) showEmptyState();
   }
 
@@ -1292,6 +1701,16 @@
     const id = Number(userId);
     state.users.delete(id);
     delete state.userRoles[String(id)];
+    for (const [mid, list] of [...state.reads]) {
+      const next = (list || []).filter((r) => Number(r.userId) !== id);
+      if (next.length !== (list || []).length) {
+        state.reads.set(mid, next);
+        const cached = state.msgCache.get(mid);
+        if (cached) cached.reads = next;
+        updateReadStatusEl(mid);
+      }
+    }
+    if (state.readsFor) renderReadsList();
     if (state.profile.userId === id) closeProfile();
     if (adminState.open) {
       renderAdminUsers();
@@ -1339,12 +1758,579 @@
       toast('אין חיבור לשרת כרגע');
       return;
     }
-    state.ws.send(JSON.stringify({ type: 'send', text }));
+    if (state.editing) {
+      state.ws.send(JSON.stringify({ type: 'edit', messageId: Number(state.editing.id), text }));
+      cancelEditMessage();
+      input.focus();
+      return;
+    }
+    const payload = { type: 'send', text };
+    if (state.replyTarget) payload.replyTo = Number(state.replyTarget.id);
+    if (state.ttlMs) payload.ttl = Number(state.ttlMs);
+    state.ws.send(JSON.stringify(payload));
     input.value = '';
     autoResizeInput();
+    hideMentionPop();
+    clearReplyTarget();
     hideNewMsgBtn();
     scrollToBottom(false);
     input.focus();
+  }
+
+  // ===================== מצבי כתיבה: מענה, עריכה, הודעה נעלמת (גרסה 1.3) =====================
+
+  function renderComposerBanner() {
+    const banner = $('#composer-banner');
+    if (!banner) return;
+    const editing = state.editing;
+    const reply = state.replyTarget;
+    if (!editing && !reply) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.classList.remove('hidden');
+    banner.classList.toggle('editing', !!editing);
+    if (editing) {
+      const msg = state.msgCache.get(Number(editing.id));
+      $('#banner-icon').textContent = '✏️';
+      $('#banner-title').textContent = 'עריכת הודעה';
+      $('#banner-text').textContent = msg ? snippetOf(msg) : '';
+    } else {
+      $('#banner-icon').textContent = '↩';
+      $('#banner-title').textContent = 'מגיב ל-' + reply.name;
+      $('#banner-text').textContent = reply.snippet;
+    }
+  }
+
+  function setReplyTarget(msg) {
+    if (!msg) return;
+    if (state.editing) cancelEditMessage();
+    state.replyTarget = { id: Number(msg.id), name: msg.name, snippet: snippetOf(msg) };
+    hideMentionPop();
+    renderComposerBanner();
+    const input = $('#msg-input');
+    if (!state.locked) input.focus();
+  }
+
+  function clearReplyTarget() {
+    if (!state.replyTarget) return;
+    state.replyTarget = null;
+    renderComposerBanner();
+  }
+
+  function startEditMessage(msg) {
+    if (!msg || Number(msg.userId) !== Number(myId())) return;
+    if ((msg.kind || 'text') !== 'text') return toast('אפשר לערוך רק הודעת טקסט');
+    if (!state.msgCache.has(Number(msg.id))) return;
+    clearReplyTarget();
+    state.editing = { id: Number(msg.id) };
+    const input = $('#msg-input');
+    input.value = msg.text || '';
+    autoResizeInput();
+    renderComposerBanner();
+    input.focus();
+    try {
+      input.setSelectionRange(input.value.length, input.value.length);
+    } catch {}
+  }
+
+  function cancelEditMessage() {
+    if (!state.editing) return;
+    state.editing = null;
+    const input = $('#msg-input');
+    if (input) input.value = '';
+    autoResizeInput();
+    hideMentionPop();
+    renderComposerBanner();
+  }
+
+  function onBannerCancel() {
+    if (state.editing) {
+      cancelEditMessage();
+      if (!state.locked) $('#msg-input').focus();
+    } else if (state.replyTarget) {
+      clearReplyTarget();
+    }
+  }
+
+  // ---- הודעה נעלמת ----
+
+  function closeTtlMenu() {
+    const m = $('#ttl-menu');
+    if (m) m.classList.add('hidden');
+  }
+
+  function toggleTtlMenu() {
+    const m = $('#ttl-menu');
+    if (!m) return;
+    buildTtlMenu();
+    m.classList.toggle('hidden');
+  }
+
+  function buildTtlMenu() {
+    const m = $('#ttl-menu');
+    if (!m) return;
+    m.innerHTML = '';
+    for (const o of TTL_OPTIONS) {
+      const active = state.ttlMs === o.ms;
+      const b = el('button', 'more-item ttl-item' + (active ? ' active' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', active ? 'true' : 'false');
+      b.append(el('span', 'more-ico', o.ico), el('span', 'ttl-item-label', o.label), el('span', 'ttl-check', active ? '✓' : ''));
+      b.addEventListener('click', () => {
+        state.ttlMs = o.ms;
+        closeTtlMenu();
+        renderTtlButton();
+        if (o.ms) toast('הודעות חדשות ייעלמו אחרי ' + o.short);
+        else toast('מחיקה אוטומטית כובתה');
+      });
+      m.appendChild(b);
+    }
+  }
+
+  function renderTtlButton() {
+    const btn = $('#btn-ttl');
+    if (!btn) return;
+    const active = state.ttlMs > 0;
+    btn.classList.toggle('active', active);
+    const o = TTL_OPTIONS.find((x) => x.ms === state.ttlMs);
+    const txt = $('#ttl-text');
+    if (txt) txt.textContent = active && o ? o.short : '⏱';
+    btn.title = active ? 'הודעות נעלמות פעיל: ' + (o ? o.label : '') : 'הודעה נעלמת (מחיקה אוטומטית אחרי זמן)';
+  }
+
+  // ---- השלמה אוטומטית של תיוגים ----
+
+  function hideMentionPop() {
+    if (state.mention && state.mention.open) {
+      state.mention.open = false;
+      state.mention.items = [];
+      state.mention.index = 0;
+    }
+    const pop = $('#mention-pop');
+    if (pop) pop.classList.add('hidden');
+  }
+
+  function updateMentionPop() {
+    const pop = $('#mention-pop');
+    const input = $('#msg-input');
+    if (!pop || !input) return;
+    if (state.editing || state.locked || !canSend()) return hideMentionPop();
+    if (!serverAtLeast('1.3.0')) return hideMentionPop();
+    const pos = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+    const before = input.value.slice(0, pos);
+    const m = /(^|\s)@([^\s@]{0,20})$/.exec(before);
+    if (!m) return hideMentionPop();
+    const query = m[2].toLowerCase();
+    const meId = Number(myId());
+    const items = [...state.users.values()]
+      .filter((u) => Number(u.id) !== meId && (!query || String(u.name).toLowerCase().includes(query)))
+      .sort((a, b) => {
+        const as = String(a.name).toLowerCase().startsWith(query) ? 0 : 1;
+        const bs = String(b.name).toLowerCase().startsWith(query) ? 0 : 1;
+        return as - bs || String(a.name).localeCompare(String(b.name), 'he');
+      })
+      .slice(0, 8);
+    if (!items.length) return hideMentionPop();
+    const prev = state.mention;
+    const sameQuery = prev.open && prev.query === query;
+    const index = sameQuery ? Math.min(prev.index, items.length - 1) : 0;
+    state.mention = { open: true, items, index, start: pos - m[2].length - 1, end: pos, query };
+    renderMentionPop();
+  }
+
+  function renderMentionPop() {
+    const pop = $('#mention-pop');
+    if (!pop) return;
+    pop.innerHTML = '';
+    const st = state.mention;
+    st.items.forEach((u, i) => {
+      const item = el('button', 'mention-item' + (i === st.index ? ' active' : ''));
+      item.type = 'button';
+      const av = el('span', 'avatar');
+      applyAvatar(av, u);
+      item.append(av, el('span', 'mention-item-name', '@' + u.name));
+      item.addEventListener('mousedown', (ev) => ev.preventDefault());
+      item.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        insertMention(u);
+      });
+      pop.appendChild(item);
+    });
+    pop.classList.remove('hidden');
+  }
+
+  function insertMention(user) {
+    const input = $('#msg-input');
+    const st = state.mention;
+    if (!input || !user || !st.open) return;
+    const value = input.value;
+    const start = Math.max(0, Math.min(st.start, value.length));
+    const end = Math.max(start, Math.min(st.end, value.length));
+    const insert = '@' + user.name + ' ';
+    input.value = value.slice(0, start) + insert + value.slice(end);
+    const caret = start + insert.length;
+    hideMentionPop();
+    autoResizeInput();
+    input.focus();
+    try {
+      input.setSelectionRange(caret, caret);
+    } catch {}
+  }
+
+  // ===================== מודלים: מחיקה, מועדפים, סטטוס קריאה, חיפוש, תזמון, מדבקות =====================
+
+  function openDeleteMsgModal(msg, mine) {
+    if (!requireV13Server()) return;
+    const canAll = !!mine || isAdminMe();
+    state.deleteTarget = { id: Number(msg.id), canAll };
+    $('#del-msg-hint').textContent = '"' + snippetOf(msg) + '"';
+    $('#btn-del-all').classList.toggle('hidden', !canAll);
+    $('#btn-del-me').textContent = canAll ? 'מחק רק לי' : 'מחק אצלי';
+    $('#del-msg-modal').classList.remove('hidden');
+  }
+
+  function closeDeleteMsgModal() {
+    const m = $('#del-msg-modal');
+    if (m) m.classList.add('hidden');
+    state.deleteTarget = null;
+  }
+
+  function confirmDeleteMsg(scope) {
+    const t = state.deleteTarget;
+    if (!t) return closeDeleteMsgModal();
+    if (scope === 'all' && !t.canAll) return closeDeleteMsgModal();
+    if (!canSend()) {
+      toast('אין חיבור לשרת כרגע');
+      return closeDeleteMsgModal();
+    }
+    if (scope === 'all') state.ws.send(JSON.stringify({ type: 'delete_message', messageId: t.id }));
+    else state.ws.send(JSON.stringify({ type: 'hide_message', messageId: t.id }));
+    closeDeleteMsgModal();
+    toast(scope === 'all' ? 'ההודעה נמחקה לכולם' : 'ההודעה נמחקה רק אצלך');
+  }
+
+  function toggleFavorite(messageId) {
+    if (!requireV13Server()) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    const id = Number(messageId);
+    const next = !isFavorite(id);
+    if (next) state.favoriteIds = [id, ...state.favoriteIds.filter((x) => x !== id)];
+    else state.favoriteIds = state.favoriteIds.filter((x) => x !== id);
+    refreshFavoriteButtons();
+    state.ws.send(JSON.stringify({ type: 'favorite_set', messageId: id, favorited: next }));
+    toast(next ? 'ההודעה נשמרה במועדפים ⭐' : 'ההודעה הוסרה מהמועדפים');
+  }
+
+  function openReadsModal(messageId) {
+    const id = Number(messageId);
+    const msg = state.msgCache.get(id);
+    state.readsFor = id;
+    $('#reads-hint').textContent = msg ? '"' + snippetOf(msg) + '"' : '';
+    renderReadsList();
+    $('#reads-modal').classList.remove('hidden');
+  }
+
+  function closeReadsModal() {
+    const m = $('#reads-modal');
+    if (m) m.classList.add('hidden');
+    state.readsFor = null;
+  }
+
+  function renderReadsList() {
+    const wrap = $('#reads-list');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const id = state.readsFor;
+    const list = id ? readsOf(id) : [];
+    if (!list.length) {
+      wrap.appendChild(el('div', 'adm-empty', 'עדיין אף אחד לא קרא את ההודעה'));
+      return;
+    }
+    for (const r of list) {
+      const u = state.users.get(Number(r.userId)) || { name: 'משתמש ' + r.userId, color: '#7c6cff' };
+      const item = el('div', 'reader-item');
+      const av = el('span', 'avatar');
+      applyAvatar(av, u);
+      item.append(av, el('span', 'reader-name', u.name), el('span', 'reader-time', fmtDateTime(r.ts)));
+      wrap.appendChild(item);
+    }
+  }
+
+  function favoritesModalOpen() {
+    const m = $('#favorites-modal');
+    return !!m && !m.classList.contains('hidden');
+  }
+
+  function openFavoritesModal() {
+    renderFavoritesList();
+    $('#favorites-modal').classList.remove('hidden');
+  }
+
+  function closeFavoritesModal() {
+    const m = $('#favorites-modal');
+    if (m) m.classList.add('hidden');
+  }
+
+  function renderFavoritesList() {
+    const wrap = $('#favorites-list');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const items = state.favoriteIds.map((id) => state.msgCache.get(Number(id))).filter(Boolean);
+    if (!items.length) {
+      wrap.appendChild(el('div', 'adm-empty', 'עוד אין הודעות מועדפות - לחצו על ☆ ליד הודעה כדי לשמור אותה כאן'));
+      return;
+    }
+    for (const msg of items) {
+      const item = el('div', 'fav-item');
+      const head = el('div', 'fav-head');
+      const name = el('span', 'fav-name', msg.name);
+      name.style.color = msg.color;
+      head.append(name, el('span', 'fav-time', fmtDateTime(msg.ts)));
+      const text = el('div', 'fav-text', snippetOf(msg, 300) || '(הודעה ריקה)');
+      const actions = el('div', 'fav-actions');
+      const jump = el('button', 'ghost-btn', 'קפוץ להודעה');
+      jump.type = 'button';
+      jump.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeFavoritesModal();
+        jumpToMessage(msg.id);
+      });
+      const unfav = el('button', 'ghost-btn', 'הסר ממועדפים');
+      unfav.type = 'button';
+      unfav.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleFavorite(msg.id);
+      });
+      actions.append(jump, unfav);
+      item.append(head, text, actions);
+      item.addEventListener('click', () => {
+        closeFavoritesModal();
+        jumpToMessage(msg.id);
+      });
+      wrap.appendChild(item);
+    }
+  }
+
+  function openSearchModal() {
+    buildSearchUsers();
+    $('#search-modal').classList.remove('hidden');
+    $('#search-query').focus();
+  }
+
+  function closeSearchModal() {
+    const m = $('#search-modal');
+    if (m) m.classList.add('hidden');
+  }
+
+  function buildSearchUsers() {
+    const sel = $('#search-user');
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = '';
+    const all = el('option', '', 'כל התלמידים');
+    all.value = '';
+    sel.appendChild(all);
+    const users = [...state.users.values()].sort((a, b) => String(a.name).localeCompare(String(b.name), 'he'));
+    for (const u of users) {
+      const opt = el('option', '', u.name);
+      opt.value = String(u.id);
+      sel.appendChild(opt);
+    }
+    if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  function runSearch() {
+    if (!requireV13Server()) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    const query = $('#search-query').value.trim();
+    const userId = Number($('#search-user').value) || 0;
+    const parseDay = (v, endOfDay) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '');
+      if (!m) return 0;
+      return endOfDay
+        ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999).getTime()
+        : new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0).getTime();
+    };
+    const from = parseDay($('#search-from').value, false);
+    const to = parseDay($('#search-to').value, true);
+    if (!query && !userId && !from && !to) return toast('מלאו לפחות תנאי חיפוש אחד');
+    if (from && to && from > to) return toast('תאריך ההתחלה צריך להיות לפני תאריך הסיום');
+    const reqId = ++state.searchReqId;
+    state.searchPending = true;
+    const results = $('#search-results');
+    results.innerHTML = '';
+    results.appendChild(el('div', 'adm-empty', 'מחפש...'));
+    state.ws.send(JSON.stringify({ type: 'search', reqId, query, userId, from, to }));
+  }
+
+  function clearSearch() {
+    $('#search-query').value = '';
+    $('#search-user').value = '';
+    $('#search-from').value = '';
+    $('#search-to').value = '';
+    $('#search-results').innerHTML = '';
+    state.searchReqId++;
+    state.searchPending = false;
+  }
+
+  function renderSearchResults(items, reqId) {
+    if (reqId !== state.searchReqId) return;
+    state.searchPending = false;
+    const wrap = $('#search-results');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    if (!items.length) {
+      wrap.appendChild(el('div', 'adm-empty', 'לא נמצאו הודעות מתאימות'));
+      return;
+    }
+    wrap.appendChild(el('div', 'search-count', items.length >= 100 ? 'מציג 100 תוצאות אחרונות' : items.length + ' תוצאות'));
+    for (const msg of items) {
+      const item = el('div', 'search-item');
+      const head = el('div', 'search-head');
+      const name = el('span', 'search-name', msg.name);
+      name.style.color = msg.color;
+      head.append(name, el('span', 'search-time', fmtDateTime(msg.ts)));
+      const text = el('div', 'search-text', snippetOf(msg, 220));
+      item.append(head, text);
+      item.addEventListener('click', () => {
+        const exists = !!document.querySelector('#messages .msg[data-id="' + Number(msg.id) + '"]');
+        closeSearchModal();
+        if (!exists) toast('ההודעה הזאת לא נטענה בצ\'אט (ישנה מדי)');
+        else jumpToMessage(msg.id);
+      });
+      wrap.appendChild(item);
+    }
+  }
+
+  function scheduleModalOpen() {
+    const m = $('#schedule-modal');
+    return !!m && !m.classList.contains('hidden');
+  }
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function toLocalInputValue(ts) {
+    const d = new Date(ts);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
+  function openScheduleModal() {
+    const textArea = $('#sched-text');
+    if (!textArea.value.trim()) textArea.value = $('#msg-input').value.trim();
+    const dt = $('#sched-time');
+    dt.min = toLocalInputValue(Date.now() + 60000);
+    if (!dt.value) {
+      const next = new Date(Date.now() + 5 * 60000);
+      next.setSeconds(0, 0);
+      next.setMinutes(Math.ceil(next.getMinutes() / 5) * 5);
+      dt.value = toLocalInputValue(next.getTime());
+    }
+    renderScheduledList();
+    $('#schedule-modal').classList.remove('hidden');
+    textArea.focus();
+  }
+
+  function closeScheduleModal() {
+    const m = $('#schedule-modal');
+    if (m) m.classList.add('hidden');
+  }
+
+  function fmtCountdown(targetTs) {
+    const diff = Math.max(0, Number(targetTs) - Date.now());
+    if (diff < 45000) return 'בעוד רגע';
+    const min = Math.round(diff / 60000);
+    if (min < 60) return 'בעוד ' + min + (min === 1 ? ' דקה' : ' דקות');
+    const hrs = Math.round(diff / 3600000);
+    if (hrs < 24) return 'בעוד ' + hrs + (hrs === 1 ? ' שעה' : ' שעות');
+    const days = Math.round(diff / 86400000);
+    return 'בעוד ' + days + (days === 1 ? ' יום' : ' ימים');
+  }
+
+  function renderScheduledList() {
+    const wrap = $('#sched-list');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const items = state.scheduled || [];
+    if (!items.length) {
+      wrap.appendChild(el('div', 'adm-empty', 'אין הודעות מתוזמנות כרגע'));
+      return;
+    }
+    for (const s of items) {
+      const row = el('div', 'sched-item');
+      const info = el('div', 'sched-item-info');
+      info.append(
+        el('div', 'sched-item-text', s.text),
+        el('div', 'sched-item-time', fmtDateTime(s.sendAt) + ' · ' + fmtCountdown(s.sendAt))
+      );
+      const cancel = el('button', 'sched-cancel', '✕');
+      cancel.type = 'button';
+      cancel.title = 'בטל הודעה מתוזמנת';
+      cancel.setAttribute('aria-label', 'בטל הודעה מתוזמנת');
+      cancel.addEventListener('click', () => {
+        if (!canSend()) return toast('אין חיבור לשרת כרגע');
+        state.ws.send(JSON.stringify({ type: 'schedule_cancel', id: Number(s.id) }));
+      });
+      row.append(info, cancel);
+      wrap.appendChild(row);
+    }
+  }
+
+  function submitSchedule() {
+    if (!requireV13Server()) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    const text = $('#sched-text').value.trim();
+    if (!text) return toast('כתבו את ההודעה לתזמון');
+    const raw = $('#sched-time').value;
+    const sendAt = raw ? new Date(raw).getTime() : NaN;
+    if (!Number.isFinite(sendAt)) return toast('בחרו תאריך ושעה');
+    if (sendAt < Date.now() + 1000) return toast('בחרו זמן עתידי');
+    state.ws.send(JSON.stringify({ type: 'schedule_message', text, sendAt }));
+    $('#sched-text').value = '';
+    toast('ההודעה תישלח אוטומטית בזמן שנבחר ⏰');
+  }
+
+  let stickerGridBuilt = false;
+
+  function openStickerModal() {
+    buildStickerGrid();
+    $('#sticker-modal').classList.remove('hidden');
+  }
+
+  function closeStickerModal() {
+    const m = $('#sticker-modal');
+    if (m) m.classList.add('hidden');
+  }
+
+  function buildStickerGrid() {
+    if (stickerGridBuilt) return;
+    const grid = $('#sticker-grid');
+    if (!grid) return;
+    stickerGridBuilt = true;
+    for (const s of STICKER_LIST) {
+      const b = el('button', 'sticker-opt', s);
+      b.type = 'button';
+      b.title = 'שלח מדבקה';
+      b.addEventListener('click', () => sendSticker(s));
+      grid.appendChild(b);
+    }
+  }
+
+  function sendSticker(sticker) {
+    if (!requireV13Server()) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    if (state.locked) return;
+    const payload = { type: 'send_sticker', sticker };
+    if (state.replyTarget) payload.replyTo = Number(state.replyTarget.id);
+    if (state.ttlMs) payload.ttl = Number(state.ttlMs);
+    state.ws.send(JSON.stringify(payload));
+    closeStickerModal();
+    clearReplyTarget();
+    hideNewMsgBtn();
+    scrollToBottom(false);
   }
 
   // ===================== תפריט 3 נקודות, תמונות וקבצים =====================
@@ -2100,7 +3086,7 @@
       const who = el('span', 'adm-msg-name', m.name);
       who.style.color = m.color;
       head.append(av, who, el('span', 'adm-msg-time', fmtTime(m.ts)));
-      body.append(head, el('div', 'adm-msg-text', m.kind === 'voice' ? '🎙️ הודעה קולית' : m.kind === 'image' ? '🖼️ תמונה' : m.kind === 'file' ? '📎 קובץ: ' + (m.fileName || 'קובץ') : m.text));
+      body.append(head, el('div', 'adm-msg-text', m.kind === 'voice' ? '🎙️ הודעה קולית' : m.kind === 'image' ? '🖼️ תמונה' : m.kind === 'file' ? '📎 קובץ: ' + (m.fileName || 'קובץ') : m.kind === 'sticker' ? '😀 מדבקה: ' + m.text : m.text));
       row.append(body, admBtn('מחק', ICONS.trash, () => adminDeleteMessage(m), 'danger'));
       list.appendChild(row);
     }
@@ -2508,6 +3494,21 @@
     closeAssignModal();
     hideEmojiPicker();
     closeMoreMenu();
+    closeTtlMenu();
+    hideMentionPop();
+    closeDeleteMsgModal();
+    closeReadsModal();
+    closeFavoritesModal();
+    closeSearchModal();
+    closeScheduleModal();
+    closeStickerModal();
+    cancelEditMessage();
+    clearReplyTarget();
+    if (readTimer) {
+      clearTimeout(readTimer);
+      readTimer = null;
+    }
+    renderComposerBanner();
     closeImageLightbox();
     $('#newver-modal').classList.add('hidden');
     if (state.rec) stopRecording(true);
@@ -2556,6 +3557,14 @@
       closeMoreMenu();
       $('#chat-file-input').click();
     });
+    $('#btn-menu-sticker').addEventListener('click', () => {
+      closeMoreMenu();
+      openStickerModal();
+    });
+    $('#btn-menu-schedule').addEventListener('click', () => {
+      closeMoreMenu();
+      openScheduleModal();
+    });
     $('#chat-image-input').addEventListener('change', (ev) => {
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = '';
@@ -2568,13 +3577,47 @@
     });
     $('#btn-newver-ok').addEventListener('click', dismissNewVersionNotice);
     $('#img-modal').addEventListener('click', closeImageLightbox);
-    $('#msg-input').addEventListener('input', autoResizeInput);
+    $('#msg-input').addEventListener('input', () => {
+      autoResizeInput();
+      updateMentionPop();
+    });
     $('#msg-input').addEventListener('keydown', (ev) => {
+      if (state.mention.open) {
+        if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          const st = state.mention;
+          if (st.items.length) {
+            st.index = (st.index + (ev.key === 'ArrowDown' ? 1 : -1) + st.items.length) % st.items.length;
+            renderMentionPop();
+          }
+          return;
+        }
+        if (ev.key === 'Enter' || ev.key === 'Tab') {
+          if (!ev.isComposing) {
+            ev.preventDefault();
+            const u = state.mention.items[state.mention.index];
+            if (u) insertMention(u);
+            return;
+          }
+        }
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          hideMentionPop();
+          return;
+        }
+      }
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
         sendMessage();
       }
     });
+    $('#btn-ttl').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleTtlMenu();
+    });
+    $('#banner-cancel').addEventListener('click', onBannerCancel);
+    $('#btn-favorites').addEventListener('click', openFavoritesModal);
+    $('#btn-search').addEventListener('click', openSearchModal);
 
     $('#btn-mic').addEventListener('click', () => {
       if (state.rec) stopRecording(false);
@@ -2677,17 +3720,65 @@
       }
     });
 
+    $('#btn-del-x').addEventListener('click', closeDeleteMsgModal);
+    $('#btn-del-cancel').addEventListener('click', closeDeleteMsgModal);
+    $('#btn-del-all').addEventListener('click', () => confirmDeleteMsg('all'));
+    $('#btn-del-me').addEventListener('click', () => confirmDeleteMsg('me'));
+    document.querySelector('#del-msg-modal .modal-backdrop').addEventListener('click', closeDeleteMsgModal);
+
+    $('#btn-reads-x').addEventListener('click', closeReadsModal);
+    document.querySelector('#reads-modal .modal-backdrop').addEventListener('click', closeReadsModal);
+
+    $('#btn-favorites-x').addEventListener('click', closeFavoritesModal);
+    document.querySelector('#favorites-modal .modal-backdrop').addEventListener('click', closeFavoritesModal);
+
+    $('#btn-search-x').addEventListener('click', closeSearchModal);
+    document.querySelector('#search-modal .modal-backdrop').addEventListener('click', closeSearchModal);
+    $('#btn-search-run').addEventListener('click', runSearch);
+    $('#btn-search-clear').addEventListener('click', clearSearch);
+    $('#search-query').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.isComposing) {
+        ev.preventDefault();
+        runSearch();
+      }
+    });
+
+    $('#btn-sched-x').addEventListener('click', closeScheduleModal);
+    document.querySelector('#schedule-modal .modal-backdrop').addEventListener('click', closeScheduleModal);
+    $('#btn-sched-add').addEventListener('click', submitSchedule);
+    $('#sched-text').addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        submitSchedule();
+      }
+    });
+
+    $('#btn-sticker-x').addEventListener('click', closeStickerModal);
+    document.querySelector('#sticker-modal .modal-backdrop').addEventListener('click', closeStickerModal);
+
     document.addEventListener('click', (ev) => {
       const picker = $('#emoji-picker');
       if (!picker.classList.contains('hidden') && !picker.contains(ev.target)) hideEmojiPicker();
       const menu = $('#more-menu');
       if (!menu.classList.contains('hidden') && !ev.target.closest('.more-wrap')) closeMoreMenu();
+      const ttlMenu = $('#ttl-menu');
+      if (ttlMenu && !ttlMenu.classList.contains('hidden') && !ev.target.closest('.ttl-wrap')) closeTtlMenu();
+      const mpop = $('#mention-pop');
+      if (mpop && !mpop.classList.contains('hidden') && !mpop.contains(ev.target) && ev.target !== $('#msg-input')) hideMentionPop();
     });
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
       if (!$('#img-modal').classList.contains('hidden')) return closeImageLightbox();
+      if (!$('#del-msg-modal').classList.contains('hidden')) return closeDeleteMsgModal();
+      if (!$('#reads-modal').classList.contains('hidden')) return closeReadsModal();
+      if (!$('#favorites-modal').classList.contains('hidden')) return closeFavoritesModal();
+      if (!$('#search-modal').classList.contains('hidden')) return closeSearchModal();
+      if (!$('#schedule-modal').classList.contains('hidden')) return closeScheduleModal();
+      if (!$('#sticker-modal').classList.contains('hidden')) return closeStickerModal();
+      if (state.mention.open) return hideMentionPop();
       if (!$('#more-menu').classList.contains('hidden')) return closeMoreMenu();
+      if (!$('#ttl-menu').classList.contains('hidden')) return closeTtlMenu();
       if (!$('#emoji-picker').classList.contains('hidden')) return hideEmojiPicker();
       if (!$('#admin-dialog').classList.contains('hidden')) return closeAdminDialog(null);
       if (!$('#notice-modal').classList.contains('hidden')) return dismissNotice();
@@ -2708,6 +3799,11 @@
     $('#messages').addEventListener('scroll', () => {
       hideEmojiPicker();
       if (isNearBottom()) hideNewMsgBtn();
+      scheduleReads();
+    });
+    window.addEventListener('focus', scheduleReads);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) scheduleReads();
     });
   }
 
@@ -2716,6 +3812,8 @@
   function boot() {
     buildSwatches();
     applyBackground();
+    buildTtlMenu();
+    renderTtlButton();
     bindEvents();
     $('#server-url').value = state.server;
     $('#custom-color').value = '#1b1f3b';

@@ -2957,3 +2957,770 @@ button {
 #newver-modal .primary-btn {
   width: 100%;
 }
+
+/* ===================== גרסה 1.3 ===================== */
+
+.composer {
+  position: relative;
+}
+
+/* ---- מבנה הודעה: שורת בועה + פעולות ---- */
+
+.msg-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.msg-bubble-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.msg.mine .msg-bubble-col {
+  align-items: flex-end;
+}
+
+.msg-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 26px);
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.msg:hover .msg-actions,
+.msg:focus-within .msg-actions {
+  opacity: 1;
+}
+
+.msg-act {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(18, 22, 40, 0.9);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s, color 0.15s;
+}
+
+.msg-act:hover {
+  color: #fff;
+  border-color: rgba(124, 108, 255, 0.6);
+  background: rgba(124, 108, 255, 0.25);
+  transform: translateY(-1px);
+}
+
+.msg-act.act-fav.on {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+.msg-act.act-del:hover {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.6);
+  background: rgba(248, 113, 113, 0.22);
+}
+
+.msg.flash .bubble,
+.msg.flash .reply-quote {
+  animation: bubbleFlash 1.4s ease;
+}
+
+@keyframes bubbleFlash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(124, 108, 255, 0);
+  }
+  30% {
+    box-shadow: 0 0 0 4px rgba(124, 108, 255, 0.65);
+  }
+}
+
+/* ---- ציטוט תגובה ---- */
+
+.reply-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: 100%;
+  margin: 0 2px 4px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  border-right: 3px solid #8fa2ff;
+  background: rgba(255, 255, 255, 0.09);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.reply-quote:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.msg.mine .reply-quote {
+  border-right: 0;
+  border-left: 3px solid #c7d2fe;
+  background: rgba(255, 255, 255, 0.16);
+  text-align: left;
+}
+
+.reply-quote-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: #a5b4fc;
+}
+
+.msg.mine .reply-quote-name {
+  color: #e0e7ff;
+}
+
+.reply-quote-text {
+  font-size: 12px;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+
+/* ---- תיוג, נערך, הודעה נעלמת ---- */
+
+.mention {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(124, 108, 255, 0.35);
+  color: #e0e7ff;
+  font-weight: 700;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+
+.msg.mine .mention {
+  background: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+.edited-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  opacity: 0.65;
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+.ttl-chip {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fcd34d;
+  white-space: nowrap;
+}
+
+.msg.mine .ttl-chip {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+/* ---- מדבקות ---- */
+
+.msg .bubble.sticker-bubble,
+.msg.mine .bubble.sticker-bubble,
+.msg.other .bubble.sticker-bubble,
+.msg.mine.cont .bubble.sticker-bubble,
+.msg.other.cont .bubble.sticker-bubble {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 2px 6px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sticker-emoji {
+  font-size: 60px;
+  line-height: 1.08;
+  animation: stickerPop 0.35s cubic-bezier(0.2, 1.6, 0.4, 1);
+  transition: transform 0.15s;
+  user-select: none;
+}
+
+.sticker-bubble:hover .sticker-emoji {
+  transform: scale(1.08) rotate(-4deg);
+}
+
+@keyframes stickerPop {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+/* ---- סטטוס קריאה ---- */
+
+.read-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 6px 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.read-status:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
+.read-status.seen {
+  color: #7dd3fc;
+}
+
+.rs-check {
+  font-size: 11px;
+  letter-spacing: -1px;
+  direction: ltr;
+}
+
+/* ---- פס מצב מעל שורת הכתיבה (מענה / עריכה) ---- */
+
+.composer-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 6px;
+  border-top: 1px solid var(--border);
+  background: rgba(124, 108, 255, 0.12);
+}
+
+.composer-banner.editing {
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.banner-ico {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.banner-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.banner-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #c7d2fe;
+}
+
+.composer-banner.editing .banner-title {
+  color: #fcd34d;
+}
+
+.banner-text {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.banner-cancel {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  font-size: 13px;
+}
+
+/* ---- תפריט הודעה נעלמת ---- */
+
+.ttl-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.ttl-btn #ttl-text {
+  font-size: 18px;
+  line-height: 1;
+  font-weight: 800;
+}
+
+.ttl-btn.active {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.6);
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.ttl-btn.active #ttl-text {
+  font-size: 11.5px;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+
+.ttl-btn.active:hover:not(:disabled) {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.24);
+  border-color: rgba(251, 191, 36, 0.8);
+}
+
+.ttl-menu {
+  right: auto;
+  left: 0;
+  min-width: 196px;
+}
+
+.ttl-item {
+  justify-content: flex-start;
+}
+
+.ttl-item.active {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+}
+
+.ttl-item-label {
+  flex: 1;
+}
+
+.ttl-check {
+  width: 14px;
+  text-align: center;
+  color: #fcd34d;
+  font-weight: 800;
+}
+
+/* ---- השלמת תיוגים ---- */
+
+.mention-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 66px;
+  width: 272px;
+  max-height: 236px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(18, 22, 40, 0.98);
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  z-index: 94;
+  animation: morePop 0.14s ease;
+}
+
+.mention-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 6px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-align: right;
+}
+
+.mention-item:hover,
+.mention-item.active {
+  background: rgba(124, 108, 255, 0.24);
+}
+
+.mention-item .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.mention-item-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- מודלים חדשים ---- */
+
+#reads-modal,
+#favorites-modal,
+#search-modal,
+#schedule-modal,
+#sticker-modal {
+  z-index: 63;
+}
+
+#del-msg-modal {
+  z-index: 94;
+}
+
+.list-card {
+  width: min(520px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  max-height: 86vh;
+  overflow: hidden;
+}
+
+.list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  overflow-y: auto;
+  min-height: 60px;
+  max-height: 54vh;
+  padding-left: 2px;
+}
+
+.fav-item,
+.search-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.fav-item:hover,
+.search-item:hover {
+  background: rgba(124, 108, 255, 0.14);
+  border-color: rgba(124, 108, 255, 0.45);
+}
+
+.fav-head,
+.search-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fav-name,
+.search-name {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.fav-time,
+.search-time {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fav-text,
+.search-text {
+  font-size: 13.5px;
+  line-height: 1.45;
+  word-break: break-word;
+  white-space: pre-wrap;
+  max-height: 82px;
+  overflow: hidden;
+}
+
+.fav-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.fav-actions .ghost-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
+.reader-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.reader-item .avatar {
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.reader-name {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.reader-time {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---- חיפוש ---- */
+
+.search-card {
+  width: min(580px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  max-height: 86vh;
+  overflow: hidden;
+}
+
+.search-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.search-fields .field {
+  margin: 0;
+}
+
+.search-fields .field.full {
+  grid-column: 1 / -1;
+}
+
+.search-fields select,
+.search-dates input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+  color-scheme: dark;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.search-fields select:focus,
+.search-dates input:focus {
+  border-color: rgba(124, 108, 255, 0.8);
+  box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.22);
+}
+
+.search-fields select option {
+  background: #141827;
+  color: var(--text);
+}
+
+.search-dates {
+  display: flex;
+  gap: 6px;
+}
+
+.search-dates input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px;
+  font-size: 12.5px;
+}
+
+.search-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.search-actions .primary-btn {
+  flex: 1;
+}
+
+.search-results {
+  max-height: 38vh;
+}
+
+.search-count {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 700;
+  padding: 0 4px;
+}
+
+/* ---- הודעה מתוזמנת ---- */
+
+.schedule-card .dialog-actions {
+  margin-top: 6px;
+}
+
+.sched-title {
+  margin: 16px 0 8px;
+}
+
+.sched-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.sched-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.sched-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sched-item-text {
+  font-size: 13.5px;
+  font-weight: 600;
+  word-break: break-word;
+  white-space: pre-wrap;
+  max-height: 60px;
+  overflow: hidden;
+}
+
+.sched-item-time {
+  font-size: 11.5px;
+  color: #fcd34d;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sched-cancel {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.sched-cancel:hover {
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.22);
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+/* ---- מדבקות ---- */
+
+.sticker-card {
+  width: min(460px, calc(100vw - 40px));
+}
+
+.sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.sticker-opt {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  line-height: 1;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  transition: transform 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.sticker-opt:hover {
+  transform: scale(1.14) rotate(-5deg);
+  background: rgba(124, 108, 255, 0.22);
+  border-color: rgba(124, 108, 255, 0.6);
+}
+
+/* ---- מודל מחיקה ---- */
+
+.del-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.del-choices .primary-btn,
+.del-choices .ghost-btn {
+  width: 100%;
+}
+
+/* ---- כפתורי כותרת צרים ---- */
+
+@media (max-width: 980px) {
+  .pill-label {
+    display: none;
+  }
+  .header-actions {
+    gap: 6px;
+  }
+}
+
+@media (max-width: 640px) {
+  .search-fields {
+    grid-template-columns: 1fr;
+  }
+  .msg {
+    max-width: 88%;
+  }
+  .sticker-grid {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}

@@ -124,29 +124,44 @@
             <div id="conn-status" class="conn-status connecting"><span class="status-dot"></span><span id="conn-text">מתחבר...</span></div>
           </div>
           <div class="header-actions">
+            <button id="btn-favorites" class="pill-btn" type="button" title="הודעות מועדפות">
+              ⭐ <span class="pill-label">מועדפים</span>
+            </button>
+            <button id="btn-search" class="pill-btn" type="button" title="חיפוש מתקדם">
+              🔍 <span class="pill-label">חיפוש</span>
+            </button>
             <button id="btn-polls" class="pill-btn" type="button">
-              📊 סקרים
+              📊 <span class="pill-label">סקרים</span>
               <span id="polls-badge" class="polls-badge hidden">0</span>
             </button>
-            <button id="btn-theme" class="pill-btn" type="button">
+            <button id="btn-theme" class="pill-btn" type="button" title="עיצוב הצ'אט">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.9 2.2-2 0-.6-.2-1-.5-1.5-.3-.5-.5-.9-.5-1.5 0-1 .8-2 2-2h2.3c2.8 0 4.5-2.3 4.5-5C22 5.7 17.5 3 12 3z"/>
                 <circle cx="7.5" cy="11" r="1.1" fill="currentColor"/>
                 <circle cx="11.5" cy="7.5" r="1.1" fill="currentColor"/>
                 <circle cx="16" cy="10.5" r="1.1" fill="currentColor"/>
               </svg>
-              עיצוב
+              <span class="pill-label">עיצוב</span>
             </button>
           </div>
         </header>
 
         <div id="server-warn" class="server-warn hidden">
-          השרת עדיין לא עודכן לגרסה החדשה — סקרים, תגובות, הודעות קוליות, פרופילים, רולים ועדכון גדול לא יעבדו עד שיעודכן השרת.
+          השרת עדיין לא עודכן לגרסה החדשה — חלק מהאפשרויות החדשות (עריכה, מחיקה, מענה, תיוג, הודעות נעלמות, מועדפים, סטטוס קריאה, מדבקות, תזמון וחיפוש) לא יעבדו עד שיעודכן השרת.
         </div>
 
         <div class="messages-wrap">
           <div id="messages" class="messages"></div>
           <button id="new-msg-btn" class="new-msg hidden" type="button">הודעות חדשות ↓</button>
+        </div>
+
+        <div id="composer-banner" class="composer-banner hidden">
+          <span id="banner-icon" class="banner-ico">↩</span>
+          <div class="banner-info">
+            <div id="banner-title" class="banner-title"></div>
+            <div id="banner-text" class="banner-text"></div>
+          </div>
+          <button id="banner-cancel" type="button" class="icon-btn banner-cancel" title="ביטול" aria-label="ביטול">✕</button>
         </div>
 
         <form id="msg-form" class="composer" autocomplete="off">
@@ -168,9 +183,20 @@
               <button id="btn-menu-file" type="button" class="more-item" role="menuitem">
                 <span class="more-ico">📎</span><span>העלאת קובץ</span>
               </button>
+              <button id="btn-menu-sticker" type="button" class="more-item" role="menuitem">
+                <span class="more-ico">😀</span><span>מדבקות ו-GIF</span>
+              </button>
+              <button id="btn-menu-schedule" type="button" class="more-item" role="menuitem">
+                <span class="more-ico">⏰</span><span>הודעה מתוזמנת</span>
+              </button>
             </div>
           </div>
-          <textarea id="msg-input" dir="auto" rows="1" maxlength="2000" placeholder="כתוב הודעה... (Enter לשליחה)"></textarea>
+          <textarea id="msg-input" dir="auto" rows="1" maxlength="2000" placeholder="כתוב הודעה... (Enter לשליחה, @ לתיוג)"></textarea>
+          <div id="mention-pop" class="mention-pop hidden"></div>
+          <div class="ttl-wrap">
+            <button id="btn-ttl" type="button" class="mic-btn ttl-btn" title="הודעה נעלמת (מחיקה אוטומטית אחרי זמן)" aria-label="הודעה נעלמת"><span id="ttl-text">⏱</span></button>
+            <div id="ttl-menu" class="more-menu ttl-menu hidden" role="menu"></div>
+          </div>
           <button id="btn-mic" type="button" class="mic-btn" title="הקלטה קולית" aria-label="הקלטת הודעה קולית">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="2" width="6" height="12" rx="3"/>
@@ -372,6 +398,119 @@
         <button id="btn-poll-cancel" type="button" class="ghost-btn">ביטול</button>
         <button id="btn-poll-create" type="button" class="primary-btn">פרסם סקר</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ===== מחיקת הודעה ===== -->
+  <div id="del-msg-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass dialog-card del-card">
+      <div class="modal-head">
+        <h2>מחיקת הודעה</h2>
+        <button id="btn-del-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p id="del-msg-hint" class="dialog-hint"></p>
+      <div class="del-choices">
+        <button id="btn-del-all" type="button" class="primary-btn danger">מחק לכולם</button>
+        <button id="btn-del-me" type="button" class="ghost-btn">מחק רק לי</button>
+        <button id="btn-del-cancel" type="button" class="ghost-btn">ביטול</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== מי קרא את ההודעה ===== -->
+  <div id="reads-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass list-card">
+      <div class="modal-head">
+        <h2>מי קרא את ההודעה 👀</h2>
+        <button id="btn-reads-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p id="reads-hint" class="dialog-hint"></p>
+      <div id="reads-list" class="list-body"></div>
+    </div>
+  </div>
+
+  <!-- ===== הודעות מועדפות ===== -->
+  <div id="favorites-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass list-card">
+      <div class="modal-head">
+        <h2>הודעות מועדפות ⭐</h2>
+        <button id="btn-favorites-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p class="dialog-hint">כל ההודעות ששמרת נמצאות כאן - לחצו על הודעה כדי לקפוץ אליה בצ'אט.</p>
+      <div id="favorites-list" class="list-body"></div>
+    </div>
+  </div>
+
+  <!-- ===== חיפוש מתקדם ===== -->
+  <div id="search-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass search-card">
+      <div class="modal-head">
+        <h2>חיפוש מתקדם 🔍</h2>
+        <button id="btn-search-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <div class="search-fields">
+        <label class="field full">
+          <span>מילת מפתח או טקסט</span>
+          <input id="search-query" type="text" maxlength="200" placeholder="למשל: טיול, שיעורי בית..." autocomplete="off">
+        </label>
+        <label class="field">
+          <span>תלמיד</span>
+          <select id="search-user"></select>
+        </label>
+        <div class="field">
+          <span>טווח תאריכים</span>
+          <div class="search-dates">
+            <input id="search-from" type="date" aria-label="מתאריך" title="מתאריך">
+            <input id="search-to" type="date" aria-label="עד תאריך" title="עד תאריך">
+          </div>
+        </div>
+      </div>
+      <div class="search-actions">
+        <button id="btn-search-run" type="button" class="primary-btn">חפש</button>
+        <button id="btn-search-clear" type="button" class="ghost-btn">נקה</button>
+      </div>
+      <div id="search-results" class="list-body search-results"></div>
+    </div>
+  </div>
+
+  <!-- ===== הודעה מתוזמנת ===== -->
+  <div id="schedule-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass dialog-card schedule-card">
+      <div class="modal-head">
+        <h2>הודעה מתוזמנת ⏰</h2>
+        <button id="btn-sched-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <label class="field">
+        <span>תוכן ההודעה</span>
+        <textarea id="sched-text" rows="3" maxlength="2000" placeholder="מה לשלוח?"></textarea>
+      </label>
+      <label class="field">
+        <span>מתי לשלוח?</span>
+        <input id="sched-time" type="datetime-local">
+      </label>
+      <div class="dialog-actions">
+        <button id="btn-sched-add" type="button" class="primary-btn">קבע תזמון</button>
+      </div>
+      <div class="section-title sched-title">הודעות מתוזמנות שלי</div>
+      <div id="sched-list" class="sched-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== מדבקות ו-GIF ===== -->
+  <div id="sticker-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass sticker-card">
+      <div class="modal-head">
+        <h2>מדבקות ו-GIF 😀</h2>
+        <button id="btn-sticker-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p class="dialog-hint">לחצו על מדבקה כדי לשלוח אותה לצ'אט</p>
+      <div id="sticker-grid" class="sticker-grid"></div>
     </div>
   </div>
 

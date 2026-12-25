@@ -9,7 +9,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
-const SERVER_VERSION = '1.2.0';
+const SERVER_VERSION = '1.3.0';
 const OWNER_NAME = 'justraz';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -50,7 +50,37 @@ db.exec(`
     ts INTEGER NOT NULL,
     kind TEXT NOT NULL DEFAULT 'text',
     audio TEXT NOT NULL DEFAULT '',
-    duration REAL NOT NULL DEFAULT 0
+    duration REAL NOT NULL DEFAULT 0,
+    edited_at INTEGER NOT NULL DEFAULT 0,
+    reply_to INTEGER NOT NULL DEFAULT 0,
+    reply_name TEXT NOT NULL DEFAULT '',
+    reply_snippet TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    mentions TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS message_hides (
+    message_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY (message_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS message_reads (
+    message_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    PRIMARY KEY (message_id, user_id)
+  );
+  CREATE TABLE IF NOT EXISTS favorites (
+    user_id INTEGER NOT NULL,
+    message_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    PRIMARY KEY (user_id, message_id)
+  );
+  CREATE TABLE IF NOT EXISTS scheduled (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    send_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS notices (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,6 +145,12 @@ ensureColumn('messages', 'file', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('messages', 'file_name', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('messages', 'file_size', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('messages', 'mime', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('messages', 'edited_at', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('messages', 'reply_to', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('messages', 'reply_name', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('messages', 'reply_snippet', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('messages', 'expires_at', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('messages', 'mentions', "TEXT NOT NULL DEFAULT ''");
 
 const COLORS = [
   '#f472b6', '#fb923c', '#facc15', '#4ade80', '#34d399',
@@ -127,6 +163,12 @@ const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp
 const IMAGE_CT = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 const MAX_UPLOAD = 4 * 1024 * 1024;
 const MAX_ROLES = 24;
+const TTL_CHOICES = [1000, 5000, 30000, 60000, 300000, 3600000, 86400000];
+const STICKER_RE = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f){1,24}$/u;
+const SCHEDULE_MIN_AHEAD = 1000;
+const SCHEDULE_MAX_AHEAD = 60 * 24 * 3600 * 1000;
+const MAX_SCHEDULED_PER_USER = 30;
+const SEARCH_LIMIT = 100;
 
 const q = {
   userByName: db.prepare('SELECT * FROM users WHERE name_lower = ?'),
@@ -139,11 +181,48 @@ const q = {
   deleteToken: db.prepare('DELETE FROM tokens WHERE token = ?'),
   deleteUserTokens: db.prepare('DELETE FROM tokens WHERE user_id = ?'),
   insertMessage: db.prepare(
-    'INSERT INTO messages (user_id, name, color, text, ts, kind, audio, duration, file, file_name, file_size, mime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    `INSERT INTO messages (user_id, name, color, text, ts, kind, audio, duration, file, file_name, file_size, mime, edited_at, reply_to, reply_name, reply_snippet, expires_at, mentions)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ),
   history: db.prepare(
-    'SELECT id, user_id AS userId, name, color, text, ts, kind, audio, duration, file, file_name, file_size, mime FROM messages ORDER BY id DESC LIMIT ?'
+    `SELECT m.* FROM messages m
+     WHERE (m.expires_at = 0 OR m.expires_at > ?)
+       AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)
+     ORDER BY m.id DESC LIMIT ?`
   ),
+  updateMessageText: db.prepare('UPDATE messages SET text = ?, edited_at = ?, mentions = ? WHERE id = ?'),
+  expiredMessages: db.prepare('SELECT * FROM messages WHERE expires_at > 0 AND expires_at <= ?'),
+  allUsersBasic: db.prepare('SELECT id, name FROM users'),
+  // hides (delete only for me)
+  insertHide: db.prepare('INSERT OR IGNORE INTO message_hides (message_id, user_id) VALUES (?, ?)'),
+  deleteHidesForMessage: db.prepare('DELETE FROM message_hides WHERE message_id = ?'),
+  deleteHidesByUser: db.prepare('DELETE FROM message_hides WHERE user_id = ?'),
+  deleteHidesOnUserMessages: db.prepare('DELETE FROM message_hides WHERE message_id IN (SELECT id FROM messages WHERE user_id = ?)'),
+  clearHides: db.prepare('DELETE FROM message_hides'),
+  // reads
+  insertRead: db.prepare('INSERT OR IGNORE INTO message_reads (message_id, user_id, ts) VALUES (?, ?, ?)'),
+  allReads: db.prepare('SELECT message_id, user_id, ts FROM message_reads ORDER BY ts'),
+  readsForMessage: db.prepare('SELECT user_id, ts FROM message_reads WHERE message_id = ? ORDER BY ts'),
+  deleteReadsForMessage: db.prepare('DELETE FROM message_reads WHERE message_id = ?'),
+  deleteReadsByUser: db.prepare('DELETE FROM message_reads WHERE user_id = ?'),
+  deleteReadsOnUserMessages: db.prepare('DELETE FROM message_reads WHERE message_id IN (SELECT id FROM messages WHERE user_id = ?)'),
+  clearReads: db.prepare('DELETE FROM message_reads'),
+  // favorites
+  insertFavorite: db.prepare('INSERT OR IGNORE INTO favorites (user_id, message_id, ts) VALUES (?, ?, ?)'),
+  deleteFavorite: db.prepare('DELETE FROM favorites WHERE user_id = ? AND message_id = ?'),
+  getFavorite: db.prepare('SELECT 1 AS x FROM favorites WHERE user_id = ? AND message_id = ?'),
+  favoritesForUser: db.prepare('SELECT message_id FROM favorites WHERE user_id = ? ORDER BY ts DESC'),
+  deleteFavoritesForMessage: db.prepare('DELETE FROM favorites WHERE message_id = ?'),
+  deleteFavoritesByUser: db.prepare('DELETE FROM favorites WHERE user_id = ?'),
+  deleteFavoritesOnUserMessages: db.prepare('DELETE FROM favorites WHERE message_id IN (SELECT id FROM messages WHERE user_id = ?)'),
+  clearFavorites: db.prepare('DELETE FROM favorites'),
+  // scheduled
+  insertScheduled: db.prepare('INSERT INTO scheduled (user_id, text, send_at, created_at) VALUES (?, ?, ?, ?)'),
+  scheduledForUser: db.prepare('SELECT id, text, send_at, created_at FROM scheduled WHERE user_id = ? ORDER BY send_at'),
+  scheduledById: db.prepare('SELECT * FROM scheduled WHERE id = ?'),
+  deleteScheduled: db.prepare('DELETE FROM scheduled WHERE id = ?'),
+  deleteUserScheduled: db.prepare('DELETE FROM scheduled WHERE user_id = ?'),
+  dueScheduled: db.prepare('SELECT * FROM scheduled WHERE send_at <= ? ORDER BY send_at'),
   messageRow: db.prepare('SELECT * FROM messages WHERE id = ?'),
   messageExists: db.prepare('SELECT id FROM messages WHERE id = ?'),
   deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
@@ -520,11 +599,34 @@ function allReactionsMap() {
   return out;
 }
 
-function decorateMessage(row, reactionsMap) {
+function readsForMessage(messageId) {
+  return q.readsForMessage.all(messageId).map((r) => ({ userId: Number(r.user_id), ts: Number(r.ts) }));
+}
+
+function allReadsMap() {
+  const map = new Map();
+  for (const r of q.allReads.all()) {
+    const id = Number(r.message_id);
+    if (!map.has(id)) map.set(id, []);
+    map.get(id).push({ userId: Number(r.user_id), ts: Number(r.ts) });
+  }
+  return map;
+}
+
+function parseMentionsList(raw) {
+  let list = [];
+  try {
+    list = JSON.parse(raw || '[]');
+  } catch {}
+  if (!Array.isArray(list)) return [];
+  return list.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+}
+
+function decorateMessage(row, reactionsMap, readsMap) {
   const id = Number(row.id);
   return {
     id,
-    userId: Number(row.userId),
+    userId: Number(row.user_id),
     name: row.name,
     color: row.color,
     text: row.text,
@@ -536,14 +638,168 @@ function decorateMessage(row, reactionsMap) {
     fileName: row.file_name || '',
     fileSize: Number(row.file_size || 0),
     mime: row.mime || '',
+    editedAt: Number(row.edited_at || 0),
+    replyTo: Number(row.reply_to || 0),
+    replyName: row.reply_name || '',
+    replySnippet: row.reply_snippet || '',
+    expiresAt: Number(row.expires_at || 0),
+    mentions: parseMentionsList(row.mentions),
+    reads: readsMap ? readsMap.get(id) || [] : readsForMessage(id),
     reactions: reactionsMap ? reactionsMap.get(id) || [] : reactionsForMessage(id),
   };
 }
 
-function latestMessages(limit) {
-  const rows = q.history.all(limit).reverse();
+function latestMessages(limit, userId) {
+  const now = Date.now();
+  const rows = q.history.all(now, Number(userId) || 0, limit).reverse();
   const reactionsMap = allReactionsMap();
-  return rows.map((row) => decorateMessage(row, reactionsMap));
+  const readsMap = allReadsMap();
+  return rows.map((row) => decorateMessage(row, reactionsMap, readsMap));
+}
+
+// ===================== עריכה, מחיקה, מענה, תיוג, הודעות נעלמות =====================
+
+const MENTION_BEFORE = /[\s([{,;:!?"'\-]/;
+const MENTION_AFTER = /[\s)\]},.!?;:'"\-]/;
+
+function parseMentions(text) {
+  if (!text || text.indexOf('@') < 0) return [];
+  const lower = text.toLowerCase();
+  const names = q.allUsersBasic.all().map((u) => ({ id: Number(u.id), name: String(u.name || '') }));
+  names.sort((a, b) => b.name.length - a.name.length);
+  const used = [];
+  const ids = [];
+  for (const u of names) {
+    if (!u.name) continue;
+    const needle = '@' + u.name.toLowerCase();
+    let from = 0;
+    while (true) {
+      const idx = lower.indexOf(needle, from);
+      if (idx < 0) break;
+      const end = idx + needle.length;
+      const beforeOk = idx === 0 || MENTION_BEFORE.test(text[idx - 1]);
+      const afterOk = end >= text.length || MENTION_AFTER.test(text[end]);
+      if (beforeOk && afterOk && !used.some(([a, b]) => idx < b && end > a)) {
+        used.push([idx, end]);
+        if (!ids.includes(u.id)) ids.push(u.id);
+        break;
+      }
+      from = idx + 1;
+    }
+  }
+  return ids;
+}
+
+function isValidSticker(s) {
+  if (typeof s !== 'string') return false;
+  const chars = Array.from(s);
+  if (!chars.length || chars.length > 24) return false;
+  if (!/[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(s)) return false;
+  return STICKER_RE.test(s);
+}
+
+function snippetOfRow(row) {
+  const kind = row.kind || 'text';
+  let s = '';
+  if (kind === 'voice') s = '🎙️ הודעה קולית';
+  else if (kind === 'image') s = '🖼️ תמונה';
+  else if (kind === 'file') s = '📎 ' + (row.file_name || 'קובץ');
+  else if (kind === 'sticker') s = row.text || 'מדבקה';
+  else s = row.text || '';
+  return s.replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+function buildReplySnapshot(replyTo) {
+  const id = Number(replyTo);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const row = q.messageRow.get(id);
+  if (!row) return null;
+  if (Number(row.expires_at) > 0 && Number(row.expires_at) <= Date.now()) return null;
+  return { id, name: row.name, snippet: snippetOfRow(row) };
+}
+
+function pickTtl(raw) {
+  const n = Number(raw);
+  return TTL_CHOICES.includes(n) ? n : 0;
+}
+
+function createMessage(user, opts) {
+  const now = opts.ts || Date.now();
+  const ttl = pickTtl(opts.ttl);
+  const expiresAt = ttl ? now + ttl : 0;
+  const text = opts.text || '';
+  const mentions = opts.mentions !== undefined ? opts.mentions : (opts.kind === 'text' ? parseMentions(text) : []);
+  const reply = opts.reply || null;
+  const info = q.insertMessage.run(
+    Number(user.id), user.name, user.color, text, now, opts.kind || 'text',
+    opts.audio || '', opts.duration || 0, opts.file || '', opts.fileName || '', opts.fileSize || 0, opts.mime || '',
+    opts.editedAt || 0, reply ? reply.id : 0, reply ? reply.name : '', reply ? reply.snippet : '',
+    expiresAt, JSON.stringify(mentions)
+  );
+  return decorateMessage(q.messageRow.get(Number(info.lastInsertRowid)), new Map(), new Map());
+}
+
+function removeMessageRow(id) {
+  const row = q.messageRow.get(id);
+  if (!row) return null;
+  q.deleteMessageReactions.run(id);
+  q.deleteHidesForMessage.run(id);
+  q.deleteReadsForMessage.run(id);
+  q.deleteFavoritesForMessage.run(id);
+  q.deleteMessage.run(id);
+  if (row.kind === 'voice' && row.audio) removeVoiceFiles([row.audio]);
+  if ((row.kind === 'image' || row.kind === 'file') && row.file) removeDataFiles([row.file]);
+  return row;
+}
+
+function deleteMessageEverywhere(id) {
+  if (!removeMessageRow(id)) return false;
+  broadcast({ type: 'message_deleted', id });
+  return true;
+}
+
+function favoritesForUser(userId) {
+  return q.favoritesForUser.all(userId).map((r) => Number(r.message_id));
+}
+
+function scheduledForUser(userId) {
+  return q.scheduledForUser.all(userId).map((r) => ({
+    id: Number(r.id),
+    text: r.text,
+    sendAt: Number(r.send_at),
+    createdAt: Number(r.created_at),
+  }));
+}
+
+function escapeLike(s) {
+  return s.replace(/[\\%_]/g, '\\$&');
+}
+
+function searchMessages({ query, userId, from, to, requesterId }) {
+  const now = Date.now();
+  const where = [
+    '(m.expires_at = 0 OR m.expires_at > ?)',
+    'NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)',
+  ];
+  const params = [now, requesterId];
+  if (query) {
+    where.push("m.text LIKE ? ESCAPE '\\'");
+    params.push('%' + escapeLike(query) + '%');
+  }
+  if (userId) {
+    where.push('m.user_id = ?');
+    params.push(userId);
+  }
+  if (from) {
+    where.push('m.ts >= ?');
+    params.push(from);
+  }
+  if (to) {
+    where.push('m.ts <= ?');
+    params.push(to);
+  }
+  const sql = `SELECT m.* FROM messages m WHERE ${where.join(' AND ')} ORDER BY m.id DESC LIMIT ${SEARCH_LIMIT}`;
+  return db.prepare(sql).all(...params);
 }
 
 // ===================== סקרים =====================
@@ -660,7 +916,7 @@ function handleAdmin(client, msg) {
   const now = Date.now();
 
   if (action === 'users') return reply(true, { users: adminUsers() });
-  if (action === 'messages') return reply(true, { messages: latestMessages(150) });
+  if (action === 'messages') return reply(true, { messages: latestMessages(150, me.id) });
   if (action === 'stats') return reply(true, { stats: statsData() });
 
   if (action === 'announce' || action === 'update_all' || action === 'clear_messages') {
@@ -679,6 +935,9 @@ function handleAdmin(client, msg) {
     const files = q.allVoiceFiles.all().map((r) => r.audio);
     const dataFiles = q.allDataFiles.all().map((r) => r.file);
     q.clearReactions.run();
+    q.clearHides.run();
+    q.clearReads.run();
+    q.clearFavorites.run();
     q.clearMessages.run();
     removeVoiceFiles(files);
     removeDataFiles(dataFiles);
@@ -690,11 +949,7 @@ function handleAdmin(client, msg) {
     const id = Number(msg.id);
     const row = Number.isInteger(id) ? q.messageRow.get(id) : null;
     if (!row) return reply(false, { error: 'ההודעה כבר לא קיימת' });
-    q.deleteMessageReactions.run(id);
-    q.deleteMessage.run(id);
-    if (row.kind === 'voice' && row.audio) removeVoiceFiles([row.audio]);
-    if ((row.kind === 'image' || row.kind === 'file') && row.file) removeDataFiles([row.file]);
-    broadcast({ type: 'message_deleted', id });
+    deleteMessageEverywhere(id);
     return reply(true);
   }
 
@@ -828,6 +1083,13 @@ function handleAdmin(client, msg) {
     const dataFiles = q.userDataFiles.all(targetId).map((r) => r.file);
     q.deleteReactionsOnUserMessages.run(targetId);
     q.deleteReactionsByUser.run(targetId);
+    q.deleteHidesOnUserMessages.run(targetId);
+    q.deleteHidesByUser.run(targetId);
+    q.deleteReadsOnUserMessages.run(targetId);
+    q.deleteReadsByUser.run(targetId);
+    q.deleteFavoritesOnUserMessages.run(targetId);
+    q.deleteFavoritesByUser.run(targetId);
+    q.deleteUserScheduled.run(targetId);
     q.deleteUserMessages.run(targetId);
     q.deleteUserTokens.run(targetId);
     q.deleteUserNotices.run(targetId);
@@ -899,27 +1161,29 @@ function handleSendText(client, msg) {
 
   if (!passFlood(client)) return;
 
-  const now = Date.now();
-  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, text, now, 'text', '', 0, '', '', 0, '');
-  broadcast({
-    type: 'message',
-    message: {
-      id: Number(info.lastInsertRowid),
-      userId: Number(fresh.id),
-      name: fresh.name,
-      color: fresh.color,
-      text,
-      ts: now,
-      kind: 'text',
-      audio: '',
-      duration: 0,
-      file: '',
-      fileName: '',
-      fileSize: 0,
-      mime: '',
-      reactions: [],
-    },
+  const message = createMessage(fresh, {
+    kind: 'text',
+    text,
+    reply: buildReplySnapshot(msg.replyTo),
+    ttl: msg.ttl,
   });
+  broadcast({ type: 'message', message });
+}
+
+function handleSendSticker(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const sticker = typeof msg.sticker === 'string' ? msg.sticker.trim() : '';
+  if (!isValidSticker(sticker)) return actionError(client, 'המדבקה לא תקינה');
+  if (!passFlood(client)) return actionError(client, 'שולחים מהר מדי, חכו רגע');
+  const message = createMessage(fresh, {
+    kind: 'sticker',
+    text: sticker,
+    reply: buildReplySnapshot(msg.replyTo),
+    ttl: msg.ttl,
+    mentions: [],
+  });
+  broadcast({ type: 'message', message });
 }
 
 function handleSendVoice(client, msg) {
@@ -947,27 +1211,15 @@ function handleSendVoice(client, msg) {
     return actionError(client, 'לא הצלחתי לשמור את ההקלטה');
   }
 
-  const now = Date.now();
-  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, '', now, 'voice', fileName, duration, '', '', 0, '');
-  broadcast({
-    type: 'message',
-    message: {
-      id: Number(info.lastInsertRowid),
-      userId: Number(fresh.id),
-      name: fresh.name,
-      color: fresh.color,
-      text: '',
-      ts: now,
-      kind: 'voice',
-      audio: fileName,
-      duration,
-      file: '',
-      fileName: '',
-      fileSize: 0,
-      mime: '',
-      reactions: [],
-    },
+  const message = createMessage(fresh, {
+    kind: 'voice',
+    audio: fileName,
+    duration,
+    reply: buildReplySnapshot(msg.replyTo),
+    ttl: msg.ttl,
+    mentions: [],
   });
+  broadcast({ type: 'message', message });
 }
 
 function handleSendFile(client, msg) {
@@ -1005,27 +1257,139 @@ function handleSendFile(client, msg) {
     ? (cleanText(String(msg.name || '').replace(/[\\/\u0000-\u001f]/g, ' '), 100) || 'קובץ')
     : ('תמונה.' + ext);
   const storedMime = kind === 'image' ? mime : 'application/octet-stream';
-  const now = Date.now();
-  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, '', now, kind, '', 0, stored, displayName, buf.length, storedMime);
-  broadcast({
-    type: 'message',
-    message: {
-      id: Number(info.lastInsertRowid),
-      userId: Number(fresh.id),
-      name: fresh.name,
-      color: fresh.color,
-      text: '',
-      ts: now,
-      kind,
-      audio: '',
-      duration: 0,
-      file: stored,
-      fileName: displayName,
-      fileSize: buf.length,
-      mime: storedMime,
-      reactions: [],
-    },
+  const message = createMessage(fresh, {
+    kind,
+    file: stored,
+    fileName: displayName,
+    fileSize: buf.length,
+    mime: storedMime,
+    reply: buildReplySnapshot(msg.replyTo),
+    ttl: msg.ttl,
+    mentions: [],
   });
+  broadcast({ type: 'message', message });
+}
+
+function handleEdit(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const id = Number(msg.messageId);
+  const row = Number.isInteger(id) ? q.messageRow.get(id) : null;
+  if (!row) return actionError(client, 'ההודעה כבר לא קיימת');
+  if (Number(row.user_id) !== fresh.id) return actionError(client, 'אפשר לערוך רק הודעות ששלחת');
+  if ((row.kind || 'text') !== 'text') return actionError(client, 'אפשר לערוך רק הודעת טקסט');
+  const text = cleanText(msg.text, 2001);
+  if (!text) return actionError(client, 'ההודעה לא יכולה להיות ריקה');
+  if (text.length > 2000) return actionError(client, 'ההודעה ארוכה מדי (עד 2000 תווים)');
+  if (text === row.text) return;
+  if (!passFlood(client)) return actionError(client, 'שולחים מהר מדי, חכו רגע');
+  const now = Date.now();
+  const mentions = parseMentions(text);
+  q.updateMessageText.run(text, now, JSON.stringify(mentions), id);
+  broadcast({ type: 'message_edited', id, text, editedAt: now, mentions });
+}
+
+function handleDeleteForAll(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const id = Number(msg.messageId);
+  const row = Number.isInteger(id) ? q.messageRow.get(id) : null;
+  if (!row) return actionError(client, 'ההודעה כבר לא קיימת');
+  if (Number(row.user_id) !== fresh.id && !isAdminRow(fresh)) {
+    return actionError(client, 'אפשר למחוק לכולם רק הודעות ששלחת');
+  }
+  deleteMessageEverywhere(id);
+}
+
+function handleHideMessage(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const id = Number(msg.messageId);
+  if (!Number.isInteger(id) || !q.messageExists.get(id)) return actionError(client, 'ההודעה כבר לא קיימת');
+  q.insertHide.run(id, fresh.id);
+  let favChanged = false;
+  if (q.getFavorite.get(fresh.id, id)) {
+    q.deleteFavorite.run(fresh.id, id);
+    favChanged = true;
+  }
+  broadcastToUser(fresh.id, { type: 'message_hidden', id });
+  if (favChanged) broadcastToUser(fresh.id, { type: 'favorites_update', favoriteIds: favoritesForUser(fresh.id) });
+}
+
+function handleMarkRead(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const ids = Array.isArray(msg.ids) ? msg.ids.slice(0, 300) : [];
+  const now = Date.now();
+  const updated = {};
+  for (const raw of ids) {
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0) continue;
+    const row = q.messageRow.get(id);
+    if (!row) continue;
+    if (Number(row.user_id) === fresh.id) continue;
+    if (Number(row.expires_at) > 0 && Number(row.expires_at) <= now) continue;
+    const info = q.insertRead.run(id, fresh.id, now);
+    if (Number(info.changes) > 0) updated[id] = readsForMessage(id);
+  }
+  if (Object.keys(updated).length) broadcast({ type: 'reads_update', reads: updated });
+}
+
+function handleFavoriteSet(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const id = Number(msg.messageId);
+  if (!Number.isInteger(id) || !q.messageExists.get(id)) return actionError(client, 'ההודעה כבר לא קיימת');
+  if (msg.favorited) q.insertFavorite.run(fresh.id, id, Date.now());
+  else q.deleteFavorite.run(fresh.id, id);
+  broadcastToUser(fresh.id, { type: 'favorites_update', favoriteIds: favoritesForUser(fresh.id) });
+}
+
+function handleScheduleMessage(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const text = cleanText(msg.text, 2001);
+  if (!text) return actionError(client, 'כתוב את ההודעה לתזמון');
+  if (text.length > 2000) return actionError(client, 'ההודעה ארוכה מדי (עד 2000 תווים)');
+  const sendAt = Number(msg.sendAt);
+  const now = Date.now();
+  if (!Number.isFinite(sendAt) || sendAt < now + SCHEDULE_MIN_AHEAD) {
+    return actionError(client, 'הזמן שנבחר כבר עבר - בחרו זמן עתידי');
+  }
+  if (sendAt > now + SCHEDULE_MAX_AHEAD) return actionError(client, 'אפשר לתזמן עד 60 יום מראש');
+  if (q.scheduledForUser.all(fresh.id).length >= MAX_SCHEDULED_PER_USER) {
+    return actionError(client, 'אפשר לתזמן עד ' + MAX_SCHEDULED_PER_USER + ' הודעות בכל פעם');
+  }
+  q.insertScheduled.run(fresh.id, text, Math.round(sendAt), now);
+  broadcastToUser(fresh.id, { type: 'scheduled_update', items: scheduledForUser(fresh.id) });
+}
+
+function handleScheduleCancel(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const id = Number(msg.id);
+  const row = Number.isInteger(id) ? q.scheduledById.get(id) : null;
+  if (!row || Number(row.user_id) !== fresh.id) return actionError(client, 'ההודעה המתוזמנת לא נמצאה');
+  q.deleteScheduled.run(id);
+  broadcastToUser(fresh.id, { type: 'scheduled_update', items: scheduledForUser(fresh.id) });
+}
+
+function handleSearch(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+  const reqId = msg.reqId;
+  const query = cleanText(String(msg.query || ''), 100);
+  const userId = Number(msg.userId) > 0 ? Math.floor(Number(msg.userId)) : 0;
+  const from = Number(msg.from) > 0 ? Math.floor(Number(msg.from)) : 0;
+  const to = Number(msg.to) > 0 ? Math.floor(Number(msg.to)) : 0;
+  if (!query && !userId && !from && !to) {
+    return sendWs(client.ws, { type: 'search_results', reqId, items: [] });
+  }
+  const rows = searchMessages({ query, userId, from, to, requesterId: fresh.id });
+  const reactionsMap = allReactionsMap();
+  const readsMap = allReadsMap();
+  const items = rows.map((r) => decorateMessage(r, reactionsMap, readsMap));
+  sendWs(client.ws, { type: 'search_results', reqId, items });
 }
 
 function handleReact(client, msg) {
@@ -1161,7 +1525,9 @@ wss.on('connection', (ws, req) => {
     serverVersion: SERVER_VERSION,
     user,
     online: onlineList(),
-    history: latestMessages(200),
+    history: latestMessages(200, user.id),
+    favoriteIds: favoritesForUser(user.id),
+    scheduled: scheduledForUser(user.id),
     locked: !!tokenRow.locked,
     lockMsg: tokenRow.lock_msg || '',
     notices,
@@ -1201,6 +1567,33 @@ wss.on('connection', (ws, req) => {
         return;
       case 'send_file':
         handleSendFile(client, msg);
+        return;
+      case 'send_sticker':
+        handleSendSticker(client, msg);
+        return;
+      case 'edit':
+        handleEdit(client, msg);
+        return;
+      case 'delete_message':
+        handleDeleteForAll(client, msg);
+        return;
+      case 'hide_message':
+        handleHideMessage(client, msg);
+        return;
+      case 'mark_read':
+        handleMarkRead(client, msg);
+        return;
+      case 'favorite_set':
+        handleFavoriteSet(client, msg);
+        return;
+      case 'schedule_message':
+        handleScheduleMessage(client, msg);
+        return;
+      case 'schedule_cancel':
+        handleScheduleCancel(client, msg);
+        return;
+      case 'search':
+        handleSearch(client, msg);
         return;
       case 'react':
         handleReact(client, msg);
@@ -1247,6 +1640,30 @@ const heartbeat = setInterval(() => {
   }
 }, 30000);
 heartbeat.unref?.();
+
+const schedulerTick = setInterval(() => {
+  const now = Date.now();
+  for (const row of q.expiredMessages.all(now)) {
+    const id = Number(row.id);
+    if (removeMessageRow(id)) broadcast({ type: 'message_deleted', id, expired: true });
+  }
+  for (const s of q.dueScheduled.all(now)) {
+    const sid = Number(s.id);
+    const uid = Number(s.user_id);
+    const user = q.userById.get(uid);
+    if (!user || user.banned) {
+      q.deleteScheduled.run(sid);
+      broadcastToUser(uid, { type: 'scheduled_update', items: scheduledForUser(uid) });
+      continue;
+    }
+    if (user.locked) continue;
+    q.deleteScheduled.run(sid);
+    const message = createMessage(user, { kind: 'text', text: s.text, ts: now });
+    broadcast({ type: 'message', message });
+    broadcastToUser(uid, { type: 'scheduled_update', items: scheduledForUser(uid) });
+  }
+}, 1000);
+schedulerTick.unref?.();
 
 server.listen(PORT, HOST, () => {
   console.log(`class-chat-server listening on http://${HOST}:${PORT}`);
