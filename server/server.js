@@ -360,6 +360,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         service: 'class-chat-server',
+        version: '1.1.0',
         users: Number(q.countUsers.get().n),
         messages: Number(q.countMessages.get().n),
       });
