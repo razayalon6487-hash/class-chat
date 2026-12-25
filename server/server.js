@@ -9,7 +9,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
-const SERVER_VERSION = '1.1.1';
+const SERVER_VERSION = '1.1.2';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const VOICE_DIR = path.join(DATA_DIR, 'voice');

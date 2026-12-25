@@ -2702,3 +2702,33 @@ button {
   text-align: center;
   line-height: 1.45;
 }
+
+/* כפתור כניסה לפאנל המנהלים (רק לבעלים) */
+.side-admin-btn {
+  margin-top: 10px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 212, 0, 0.4);
+  background: linear-gradient(135deg, rgba(255, 212, 0, 0.16), rgba(255, 150, 40, 0.12));
+  color: #ffe58a;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, transform 0.12s;
+}
+
+.side-admin-btn:hover {
+  background: linear-gradient(135deg, rgba(255, 212, 0, 0.28), rgba(255, 150, 40, 0.2));
+  border-color: rgba(255, 212, 0, 0.68);
+  transform: translateY(-1px);
+}
+
+.side-admin-btn:active {
+  transform: translateY(0);
+}

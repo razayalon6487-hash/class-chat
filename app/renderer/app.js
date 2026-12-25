@@ -30,6 +30,7 @@
   };
 
   const DEFAULT_SERVER = 'https://class-chat-server-lod9.onrender.com';
+  const PANEL_OWNER_NAME = 'justraz';
   const GROUP_WINDOW_MS = 3 * 60 * 1000;
 
   const BG_PRESETS = [
@@ -438,6 +439,15 @@
   function setChatUser(user) {
     $('#me-name').textContent = user.name;
     applyAvatar($('#me-avatar'), user);
+    updateAdminButton();
+  }
+
+  function updateAdminButton() {
+    const btn = $('#btn-admin-panel');
+    if (!btn) return;
+    const me = state.session && state.session.user;
+    const isOwner = !!me && String(me.name || '').trim().toLowerCase() === PANEL_OWNER_NAME;
+    btn.classList.toggle('hidden', !(isOwner && !state.locked));
   }
 
   function showEmptyState() {
@@ -469,6 +479,7 @@
     state.warnAnnounced = false;
     state.recPending = false;
     updateServerWarn();
+    updateAdminButton();
     renderOnline();
     renderPollsBadge();
     hideNewMsgBtn();
@@ -725,12 +736,14 @@
     $('#lock-screen').classList.remove('hidden');
     closeAdminPanel();
     updateComposer();
+    updateAdminButton();
   }
 
   function hideLock() {
     state.locked = false;
     $('#lock-screen').classList.add('hidden');
     updateComposer();
+    updateAdminButton();
   }
 
   // ===================== הודעות מהמנהל =====================
@@ -2249,6 +2262,12 @@
     $('#me-btn').addEventListener('click', () => {
       const id = myId();
       if (id > 0) openProfile(id);
+    });
+
+    $('#btn-admin-panel').addEventListener('click', () => {
+      if (state.locked) return;
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return toast('אין חיבור לשרת כרגע');
+      state.ws.send(JSON.stringify({ type: 'send', text: 'Panel' }));
     });
 
     $('#btn-polls').addEventListener('click', openPollsModal);
