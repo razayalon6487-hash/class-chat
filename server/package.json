@@ -1,0 +1,16 @@
+{
+  "name": "class-chat-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Class chat server - REST auth + WebSocket realtime chat",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
