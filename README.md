@@ -10,7 +10,7 @@
 - **הודעות קוליות** — כפתור המיקרופון ליד שורת הכתיבה מקליט הודעה קולית (עד 90 שניות), עם טיימר חי, אפשרות ביטול ושליחה. ההודעה מושמעת בנגן מובנה בתוך הצ'אט.
 - **עיצוב אישי + מצב במבה** — בחירת צבע/גרדיאנט לרקע, צבע מותאם אישית, תמונת רקע מהמחשב, או **מצב במבה** — רקע במבה כתום ובמבות שנופלות מלמעלה עם אנימציה. הכול נשמר במחשב.
 - **רולים כמו בדיסקורד** — מנהל יוצר רולים עם שם, אייקון (אימוג'י) וצבעים זוהרים, ומשייך אותם למשתמשים. הרול מוצג כתג זוהר ליד השם בצ'אט, ברשימת המחוברים, בפרופיל ובפאנל המנהלים.
-- **פאנל מנהלים (למנהלים בלבד)** — נכנסים אליו מתוך הצ'אט על ידי כתיבת `Panel` ושליחת ההודעה. ההודעה לא נשלחת לאף אחד, לא נשמרת בהיסטוריה והפאנל נפתח מיד. همچنین מגדירים בתוך הפאנל מי עוד מנהל.
+- **פאנל מנהלים (למנהלים בלבד)** — נכנסים אליו מתוך הצ'אט על ידי כתיבת `Panel` ושליחת ההודעה. ההודעה לא נשלחת לאף אחד, לא נשמרת בהיסטוריה והפאנל נפתח מיד. בתוך הפאנל אפשר להגדיר מי עוד מנהל.
 - **עדכון גדול לכולם** — כפתור בפאנל ששולח לכל המחוברים חלון "🚀 עדכון גדול יצא!" עם הטקסט שכתב המנהל.
 - **כתובת השרת מוגדרת מראש** — אין צורך להדביק כלום; האפליקציה כבר מחוברת לשרת של השכבה.
 
@@ -25,7 +25,7 @@ ClassChat/
 │  ├─ main.js
 │  ├─ preload.js
 │  └─ renderer/   index.html, styles.css, app.js
-├─ ClassChat-Setup-1.1.0.exe   מתקין Windows מוכן
+├─ ClassChat-Setup-1.1.1.exe   מתקין Windows מוכן
 └─ render.yaml    קובץ פריסה ל-Render
 ```
 
@@ -40,6 +40,7 @@ ClassChat/
    פתח אותה בדפדפן — אמור להופיע `{"ok":true,"service":"class-chat-server",...}`.
 4. השרת של השכבה כבר פרוס ועובד: `https://class-chat-server-lod9.onrender.com` — הוא מוגדר כברירת מחדל בתוך האפליקציה, כך שכל מי שמתקין את המתקין מתחבר ישר בלי להקליד כלום.
 5. **אחרי כל push של קוד חדש** צריך להיכנס ל-Render → השירות `class-chat-server` → **Manual Deploy → Deploy latest commit** (push לבד לא מפעיל דיפלוי).
+   אחרי שהדיפלוי מסתיים, פתח את כתובת השרת בדפדפן — התשובה צריכה לכלול `"version":"1.1.1"`. אם אין `version` בתשובה, השרת עדיין על הגרסה הישנה והאפליקציה החדשה תציג בתוכה פס אזהרה שהשרת לא מעודכן והפיצ'רים החדשים (סקרים, תגובות, קוליות, פרופילים, רולים, עדכון גדול) לא יעבדו.
 
 > **חשוב לדעת על התוכנית החינמית של Render:**
 > - השרת נרדם אחרי כ-15 דקות ללא פעילות. החיבור הראשון אחרי שינה לוקח עד כ-דקה; האפליקציה מציגה "השרת מתעורר, עוד רגע..." ומנסה שוב לבד.
@@ -49,7 +50,7 @@ ClassChat/
 
 ### אפשרות א': מתקין Windows (מוכן!)
 
-בתיקייה הראשית של הפרויקט יש מתקין מוכן: **`ClassChat-Setup-1.1.0.exe`** — פותחים אותו, מתקינים, ומופיע קיצור דרך "הצ'אט של השכבה" בשולחן העבודה ובתפריט התחל.
+בתיקייה הראשית של הפרויקט יש מתקין מוכן: **`ClassChat-Setup-1.1.1.exe`** — פותחים אותו, מתקינים, ומופיע קיצור דרך "הצ'אט של השכבה" בשולחן העבודה ובתפריט התחל.
 כל מה שנשאר למשתמש חדש: לפתוח את האפליקציה, לעבור לטאב "הרשמה", לבחור שם וסיסמה, להוסיף תמונת פרופיל ולהתחיל לדבר.
 
 ### אפשרות ב': בלי התקנה (מתוך התיקייה)
@@ -152,7 +153,7 @@ node smoke-test.js
 
 | Method | Path | תיאור |
 | --- | --- | --- |
-| GET | `/` | בדיקת חיים + מספר משתמשים והודעות |
+| GET | `/` | בדיקת חיים + גרסת שרת (`version`) + מספר משתמשים והודעות |
 | POST | `/api/register` | `{name, password, avatar?, bio?}` → `{token, user}` (`avatar` = data URL של png/jpeg/webp, עד ~300KB) |
 | POST | `/api/login` | `{name, password}` → `{token, user}` (403 אם המשתמש חסום) |
 | POST | `/api/logout` | `{token}` — מבטל את הטוקן |
@@ -162,7 +163,8 @@ node smoke-test.js
 אובייקט `user`: `{id, name, color, avatar, bio, isAdmin}` (ב-`welcome` ובפרופיל גם `createdAt`).
 
 הודעות WebSocket:
-- שרת → לקוח: `welcome` (המשתמש, מחוברים, 200 הודעות אחרונות עם תגובות והקלטות, מצב נעילה, הודעות ממתינות, כל המשתמשים, הרולים והשיוכים, הסקרים), `message`, `presence`, `locked`/`unlocked`, `notice`, `update` (העדכון הגדול), `admin_open`, `admin_denied`, `admin_result`, `user_renamed`, `user_updated`, `user_deleted`, `roles`, `message_deleted`, `messages_deleted`, `messages_cleared`, `reaction_update`, `polls_update`, `profile_data`, `profile_saved`, `action_error`.
+- שרת → לקוח: `welcome` (המשתמש, `serverVersion`, מחוברים, 200 הודעות אחרונות עם תגובות והקלטות, מצב נעילה, הודעות ממתינות, כל המשתמשים, הרולים והשיוכים, הסקרים), `message`, `presence`, `locked`/`unlocked`, `notice`, `update` (העדכון הגדול), `admin_open`, `admin_denied`, `admin_result`, `user_renamed`, `user_updated`, `user_deleted`, `roles`, `message_deleted`, `messages_deleted`, `messages_cleared`, `reaction_update`, `polls_update`, `profile_data`, `profile_saved`, `action_error`.
+- אם השרת לא כולל `serverVersion` ב-`welcome` (כלומר הוא לא עודכן לגרסה החדשה), האפליקציה מציגה פס אזהרה בראש הצ'אט ומסבירה שצריך לעדכן את השרת במקום להיכשל בשקט.
 - לקוח → שרת: `{"type":"send","text":"..."}`, `{"type":"send_voice","data":"<base64>","mime":"audio/webm","duration":3.4}`, `{"type":"react","messageId":1,"emoji":"❤️"}`, `{"type":"poll_create","question":"...","options":["...","..."]}`, `{"type":"poll_vote","pollId":1,"optionIdx":0}`, `{"type":"poll_close","pollId":1}`, `{"type":"poll_delete","pollId":1}`, `{"type":"get_profile","userId":2}`, `{"type":"profile_save","reqId":1,"avatar":"data:...","bio":"..."}`, `{"type":"admin","action":"...","reqId":1,...}`, `{"type":"ping"}`.
 - פעולות מנהל (`action`): `users`, `messages`, `stats`, `announce`, `update_all`, `clear_messages`, `delete_message`, `role_create`, `role_update`, `role_delete`, `role_assign`, `notice`, `set_admin`, `rename`, `ban`, `unban`, `lock`, `unlock`, `delete_user`. כולן דורשות הרשאת מנהל.
 - קודי סגירה: `4001` — טוקן לא תקין / חשבון נמחק, `4003` — המשתמש נחסם.

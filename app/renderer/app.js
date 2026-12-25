@@ -77,6 +77,9 @@
     profileSeq: 0,
     roleEditColor: '#00e5ff',
     rec: null,
+    recPending: false,
+    serverVersion: null,
+    warnAnnounced: false,
   };
 
   function myId() {
@@ -141,24 +144,6 @@
 
   function getBg() {
     return store.get('cc_bg', { type: 'preset', id: 'default' });
-  }
-
-  function applyBackground() {
-    const bg = getBg();
-    const layer = $('#bg-layer');
-    const overlay = $('#bg-overlay');
-    if (bg.type === 'image' && bg.dataUrl) {
-      layer.style.background = 'url("' + bg.dataUrl + '") center / cover no-repeat';
-      overlay.style.background = 'rgba(6, 9, 20, 0.45)';
-    } else if (bg.type === 'color' && bg.color) {
-      layer.style.background = bg.color;
-      overlay.style.background = 'transparent';
-    } else {
-      const preset = BG_PRESETS.find((p) => p.id === bg.id) || BG_PRESETS[0];
-      layer.style.background = preset.css;
-      overlay.style.background = 'transparent';
-    }
-    highlightSwatch();
   }
 
   let bambaFxReady = false;
@@ -480,6 +465,10 @@
     state.userRoles = {};
     state.polls = [];
     state.reactions.clear();
+    state.serverVersion = null;
+    state.warnAnnounced = false;
+    state.recPending = false;
+    updateServerWarn();
     renderOnline();
     renderPollsBadge();
     hideNewMsgBtn();
@@ -598,8 +587,27 @@
     state.reconnectDelay = Math.min(Math.round(state.reconnectDelay * 1.6), 8000);
   }
 
+  function updateServerWarn() {
+    const warn = $('#server-warn');
+    if (!warn) return;
+    const outdated = state.serverVersion === '';
+    warn.classList.toggle('hidden', !outdated);
+    if (outdated && !state.warnAnnounced) {
+      state.warnAnnounced = true;
+      toast('השרת לא מעודכן - חלק מהאפשרויות החדשות לא יעבדו');
+    }
+  }
+
+  function requireModernServer() {
+    if (state.serverVersion !== '') return true;
+    toast('השרת לא מעודכן - צריך לעדכן את השרת כדי להשתמש בזה');
+    return false;
+  }
+
   function handleServerEvent(data) {
     if (data.type === 'welcome') {
+      state.serverVersion = typeof data.serverVersion === 'string' ? data.serverVersion : '';
+      updateServerWarn();
       if (data.user && state.session) {
         state.session.user = data.user;
         store.set('cc_session', state.session);
@@ -613,11 +621,19 @@
       state.roles = data.roles || [];
       state.userRoles = data.userRoles || {};
       state.reactions.clear();
-      state.polls = data.polls || [];
+      state.polls = (data.polls || []).map(normalizePoll);
       state.online = data.online || [];
       renderOnline();
       renderPollsBadge();
-      for (const msg of data.history || []) appendMessage(msg, false);
+      for (const msg of data.history || []) {
+        if (state.messageIds.has(msg.id)) {
+          state.reactions.set(Number(msg.id), Array.isArray(msg.reactions) ? msg.reactions : []);
+          const row = document.querySelector('.msg[data-id="' + Number(msg.id) + '"] .reactions');
+          if (row) fillReactionsRow(row, msg.id);
+        } else {
+          appendMessage(msg, false);
+        }
+      }
       scrollToBottom(true);
       setConnStatus('online', 'מחובר');
       if (data.locked) showLock(data.lockMsg || '');
@@ -873,6 +889,7 @@
 
   function sendReact(messageId, emoji) {
     if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    if (!requireModernServer()) return;
     state.ws.send(JSON.stringify({ type: 'react', messageId: Number(messageId), emoji }));
   }
 
@@ -1006,10 +1023,14 @@
     const num = Number(id);
     state.messageIds.delete(num);
     state.reactions.delete(num);
-    const node = document.querySelector('.msg[data-id="' + num + '"]');
+    const box = $('#messages');
+    const node = box.querySelector('.msg[data-id="' + num + '"]');
+    const all = box.querySelectorAll('.msg');
+    const wasLast = !!node && node === all[all.length - 1];
     if (node) node.remove();
-    if (!document.querySelector('#messages .msg')) {
-      document.querySelectorAll('#messages .day-sep').forEach((n) => n.remove());
+    if (wasLast) state.lastRender = { userId: null, ts: 0, dayKey: state.lastRender.dayKey };
+    if (!box.querySelector('.msg')) {
+      box.querySelectorAll('.day-sep').forEach((n) => n.remove());
       state.lastRender = { userId: null, ts: 0, dayKey: null };
       showEmptyState();
     }
@@ -1158,16 +1179,20 @@
   }
 
   async function startRecording() {
-    if (state.rec || state.locked) return;
+    if (state.rec || state.recPending || state.locked) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
       return toast('הקלטה קולית לא נתמכת במכשיר הזה');
     }
+    if (!requireModernServer()) return;
+    state.recPending = true;
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      state.recPending = false;
       return toast('לא הצלחתי לגשת למיקרופון - בדקו הרשאות');
     }
+    state.recPending = false;
     const mime = pickRecorderMime();
     let recorder;
     try {
@@ -1253,6 +1278,7 @@
 
   function fetchProfile(id) {
     if (!canSend()) return;
+    if (state.serverVersion === '') return;
     state.ws.send(JSON.stringify({ type: 'get_profile', userId: Number(id) }));
   }
 
@@ -1353,6 +1379,7 @@
     const me = state.session && state.session.user;
     if (!me) return;
     if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    if (!requireModernServer()) return;
     const bio = $('#profile-bio-input').value.trim().slice(0, 200);
     const avatar = state.profile.draftAvatar || '';
     const reqId = ++state.profileSeq;
@@ -1410,9 +1437,21 @@
     $('#polls-modal').classList.add('hidden');
   }
 
+  function normalizePoll(p) {
+    const src = p && typeof p === 'object' ? p : {};
+    const options = Array.isArray(src.options) ? src.options : [];
+    const voters = Array.isArray(src.voters) ? src.voters : [];
+    return {
+      ...src,
+      options,
+      voters: options.map((_, i) => (Array.isArray(voters[i]) ? voters[i] : [])),
+      closed: !!src.closed,
+    };
+  }
+
   function updatePolls(polls, announce) {
     const prev = new Set(state.polls.map((p) => p.id));
-    state.polls = Array.isArray(polls) ? polls : [];
+    state.polls = (Array.isArray(polls) ? polls : []).map(normalizePoll);
     renderPollsBadge();
     if (pollsModalOpen()) renderPollsList();
     if (announce) {
@@ -1552,6 +1591,7 @@
 
   function submitPollCreate() {
     if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    if (!requireModernServer()) return;
     const question = $('#poll-question').value.trim();
     if (question.length < 2) return toast('כתבו שאלה לסקר');
     const options = [...$('#poll-options').querySelectorAll('.poll-opt-edit input')]
@@ -1601,10 +1641,15 @@
     assignUser: null,
   };
 
+  const NEW_ADMIN_ACTIONS = new Set(['update_all', 'set_admin', 'role_create', 'role_update', 'role_delete', 'role_assign']);
+
   function adminRequest(action, params) {
     return new Promise((resolve) => {
       if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
         return resolve({ ok: false, error: 'אין חיבור לשרת' });
+      }
+      if (state.serverVersion === '' && NEW_ADMIN_ACTIONS.has(action)) {
+        return resolve({ ok: false, error: 'השרת לא מעודכן - צריך לעדכן את השרת' });
       }
       const reqId = ++adminState.seq;
       const timer = setTimeout(() => {
@@ -1750,7 +1795,7 @@
       const who = el('span', 'adm-msg-name', m.name);
       who.style.color = m.color;
       head.append(av, who, el('span', 'adm-msg-time', fmtTime(m.ts)));
-      body.append(head, el('div', 'adm-msg-text', m.text));
+      body.append(head, el('div', 'adm-msg-text', m.kind === 'voice' ? '🎙️ הודעה קולית' : m.text));
       row.append(body, admBtn('מחק', ICONS.trash, () => adminDeleteMessage(m), 'danger'));
       list.appendChild(row);
     }
@@ -2145,8 +2190,10 @@
   function resetOverlays() {
     state.locked = false;
     $('#lock-screen').classList.add('hidden');
-    $('#admin-dialog').classList.add('hidden');
+    const adr = adminDialogResolve;
     adminDialogResolve = null;
+    $('#admin-dialog').classList.add('hidden');
+    if (adr) adr(null);
     closeAdminPanel();
     closeProfile();
     closePollsModal();

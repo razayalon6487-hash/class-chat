@@ -9,6 +9,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
+const SERVER_VERSION = '1.1.1';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const VOICE_DIR = path.join(DATA_DIR, 'voice');
@@ -173,6 +174,7 @@ const q = {
   pollById: db.prepare('SELECT * FROM polls WHERE id = ?'),
   setPollClosed: db.prepare('UPDATE polls SET closed = ? WHERE id = ?'),
   deletePoll: db.prepare('DELETE FROM polls WHERE id = ?'),
+  renamePollCreator: db.prepare('UPDATE polls SET creator_name = ? WHERE created_by = ?'),
   allPollVotes: db.prepare('SELECT poll_id, user_id, option_idx FROM poll_votes'),
   getVote: db.prepare('SELECT option_idx FROM poll_votes WHERE poll_id = ? AND user_id = ?'),
   insertVote: db.prepare(
@@ -360,7 +362,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         service: 'class-chat-server',
-        version: '1.1.0',
+        version: SERVER_VERSION,
         users: Number(q.countUsers.get().n),
         messages: Number(q.countMessages.get().n),
       });
@@ -720,12 +722,14 @@ function handleAdmin(client, msg) {
       return reply(false, { error: 'השם הזה כבר תפוס' });
     }
     q.renameUserMessages.run(name, targetId);
+    q.renamePollCreator.run(name, targetId);
     for (const c of clients) {
       if (c.user.id === targetId) c.user.name = name;
     }
     broadcast({ type: 'user_renamed', userId: targetId, name });
     broadcast({ type: 'user_updated', user: userCard(q.userById.get(targetId)) });
     broadcast({ type: 'presence', online: onlineList() });
+    broadcastPolls();
     return reply(true);
   }
 
@@ -815,10 +819,11 @@ function actionError(client, message) {
 // ===================== הודעות טקסט וקול =====================
 
 function handleSendText(client, msg) {
-  const text = cleanText(msg.text, 2001);
-  if (!text || text.length > 2000) return;
   const fresh = requireActive(client);
   if (!fresh) return;
+  const text = cleanText(msg.text, 2001);
+  if (!text) return;
+  if (text.length > 2000) return actionError(client, 'ההודעה ארוכה מדי (עד 2000 תווים)');
 
   if (text.toLowerCase() === 'panel') {
     sendWs(client.ws, { type: fresh.is_admin ? 'admin_open' : 'admin_denied' });
@@ -908,6 +913,7 @@ function handleReact(client, msg) {
 function handlePollCreate(client, msg) {
   const fresh = requireActive(client);
   if (!fresh) return;
+  if (!passFlood(client)) return actionError(client, 'שולחים מהר מדי, חכו רגע');
   const question = cleanText(msg.question, 140);
   if (question.length < 2) return actionError(client, 'כתוב שאלה לסקר');
   const options = cleanPollOptions(msg.options);
@@ -976,7 +982,7 @@ function handleProfileSave(client, msg) {
   const reqId = msg.reqId;
   const failed = (error) => sendWs(client.ws, { type: 'profile_saved', reqId, ok: false, error });
   const fresh = requireActive(client);
-  if (!fresh) return;
+  if (!fresh) return failed('אי אפשר לערוך את הפרופיל כרגע');
   const avatar = validateAvatar(msg.avatar);
   if (avatar === null) return failed('תמונת הפרופיל לא תקינה');
   const bio = cleanText(msg.bio, 200);
@@ -1019,6 +1025,7 @@ wss.on('connection', (ws, req) => {
   const rolesNow = rolesSnapshot();
   ws.send(JSON.stringify({
     type: 'welcome',
+    serverVersion: SERVER_VERSION,
     user,
     online: onlineList(),
     history: latestMessages(200),
