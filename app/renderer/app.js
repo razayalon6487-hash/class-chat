@@ -45,12 +45,17 @@
     { id: 'solid-dark', label: 'שחור', css: '#000000' },
   ];
 
+  const REACTION_EMOJIS = ['❤️', '😂', '👍', '🔥', '😮', '😢', '🎉'];
+  const NEON_COLORS = ['#00e5ff', '#ff2d95', '#39ff14', '#ffd400', '#b45cff', '#ff5c33', '#00ffb3', '#ff3b3b', '#4d7cff', '#ffffff'];
+  const BAMBA_BG = 'radial-gradient(at 20% 15%, rgba(255,214,120,.9) 0, transparent 55%), radial-gradient(at 85% 20%, rgba(255,150,40,.85) 0, transparent 55%), radial-gradient(at 50% 95%, rgba(200,70,0,.9) 0, transparent 60%), linear-gradient(160deg, #ffb347 0%, #ff8a00 50%, #d95700 100%)';
+
   // ===================== מצב =====================
 
   const state = {
     server: store.get('cc_server', DEFAULT_SERVER),
     session: store.get('cc_session', null),
     authMode: 'login',
+    avatarDraft: '',
     ws: null,
     leaveChat: false,
     reconnectTimer: null,
@@ -62,7 +67,25 @@
     lastRender: { userId: null, ts: 0, dayKey: null },
     connOnline: false,
     locked: false,
+    users: new Map(),
+    roles: [],
+    userRoles: {},
+    polls: [],
+    reactions: new Map(),
+    profile: { userId: null, editing: false, draftAvatar: '' },
+    pendingProfile: new Map(),
+    profileSeq: 0,
+    roleEditColor: '#00e5ff',
+    rec: null,
   };
+
+  function myId() {
+    return state.session && state.session.user ? state.session.user.id : -1;
+  }
+
+  function canSend() {
+    return !!state.ws && state.ws.readyState === WebSocket.OPEN;
+  }
 
   // ===================== כתובת שרת =====================
 
@@ -138,6 +161,54 @@
     highlightSwatch();
   }
 
+  let bambaFxReady = false;
+
+  function setBambaFx(on) {
+    const fx = $('#bamba-fx');
+    if (!fx) return;
+    fx.classList.toggle('on', !!on);
+    if (on && !bambaFxReady) {
+      bambaFxReady = true;
+      for (let i = 0; i < 30; i++) {
+        const p = el('span', 'bamba-piece' + (i % 5 === 0 ? ' big' : ''));
+        const size = 14 + Math.random() * 22;
+        p.style.left = (Math.random() * 100).toFixed(2) + '%';
+        p.style.width = size.toFixed(1) + 'px';
+        p.style.height = (size * (0.8 + Math.random() * 0.35)).toFixed(1) + 'px';
+        p.style.animationDuration = (4.5 + Math.random() * 5.5).toFixed(2) + 's';
+        p.style.animationDelay = (-Math.random() * 10).toFixed(2) + 's';
+        p.style.setProperty('--drift', (Math.random() * 120 - 60).toFixed(0) + 'px');
+        p.style.setProperty('--spin', (Math.random() * 720 - 360).toFixed(0) + 'deg');
+        p.style.opacity = (0.72 + Math.random() * 0.28).toFixed(2);
+        fx.appendChild(p);
+      }
+    }
+  }
+
+  function applyBackground() {
+    const bg = getBg();
+    const layer = $('#bg-layer');
+    const overlay = $('#bg-overlay');
+    let bamba = false;
+    if (bg.type === 'image' && bg.dataUrl) {
+      layer.style.background = 'url("' + bg.dataUrl + '") center / cover no-repeat';
+      overlay.style.background = 'rgba(6, 9, 20, 0.45)';
+    } else if (bg.type === 'color' && bg.color) {
+      layer.style.background = bg.color;
+      overlay.style.background = 'transparent';
+    } else if (bg.type === 'preset' && bg.id === 'bamba') {
+      layer.style.background = BAMBA_BG;
+      overlay.style.background = 'transparent';
+      bamba = true;
+    } else {
+      const preset = BG_PRESETS.find((p) => p.id === bg.id) || BG_PRESETS[0];
+      layer.style.background = preset.css;
+      overlay.style.background = 'transparent';
+    }
+    setBambaFx(bamba);
+    highlightSwatch();
+  }
+
   function setBackground(bg) {
     try {
       store.set('cc_bg', bg);
@@ -169,6 +240,12 @@
     document.querySelectorAll('.swatch').forEach((s) => {
       s.classList.toggle('active', s.dataset.id === activeId);
     });
+    const bambaBtn = $('#btn-bamba');
+    if (bambaBtn) {
+      bambaBtn.classList.toggle('active', activeId === 'bamba');
+      const cta = bambaBtn.querySelector('.bamba-card-cta');
+      if (cta) cta.textContent = activeId === 'bamba' ? 'כבה' : 'הפעל';
+    }
   }
 
   function pickImageFile() {
@@ -246,10 +323,35 @@
     $('#tab-login').classList.toggle('active', isLogin);
     $('#tab-register').classList.toggle('active', !isLogin);
     $('#confirm-field').classList.toggle('hidden', isLogin);
+    $('#register-extra').classList.toggle('hidden', isLogin);
     $('#auth-submit').textContent = isLogin ? 'התחבר' : 'צור חשבון והתחבר';
     $('#auth-password').placeholder = isLogin ? 'הסיסמה שלך' : 'לפחות 4 תווים';
     $('#auth-password').autocomplete = isLogin ? 'current-password' : 'new-password';
     hideAuthError();
+  }
+
+  function updateAvatarPreview() {
+    const p = $('#avatar-preview');
+    if (state.avatarDraft) {
+      applyAvatar(p, { name: '', avatar: state.avatarDraft, color: '#7c6cff' });
+    } else {
+      p.style.backgroundImage = '';
+      p.classList.remove('has-img');
+      p.style.background = 'rgba(255,255,255,.08)';
+      p.textContent = '+';
+    }
+  }
+
+  async function onPickAvatarDraft() {
+    const dataUrl = await pickImageFile();
+    if (!dataUrl) return;
+    try {
+      state.avatarDraft = await shrinkImage(dataUrl, 128, 0.82);
+      updateAvatarPreview();
+      $('#auth-error').classList.add('hidden');
+    } catch {
+      toast('לא הצלחתי לטעון את התמונה');
+    }
   }
 
   function showAuthScreen() {
@@ -261,6 +363,9 @@
     $('#auth-name').value = lastName || '';
     $('#auth-password').value = '';
     $('#auth-confirm').value = '';
+    $('#auth-bio').value = '';
+    state.avatarDraft = '';
+    updateAvatarPreview();
     setAuthMode('login');
     $('#auth-name').focus();
   }
@@ -271,25 +376,34 @@
 
     const name = $('#auth-name').value.replace(/\s+/g, ' ').trim();
     const password = $('#auth-password').value;
+    const registering = state.authMode === 'register';
 
     if (name.length < 2) return showAuthError('הכנס שם באורך 2 תווים לפחות');
     if (password.length < 4) return showAuthError('הסיסמה צריכה להכיל לפחות 4 תווים');
-    if (state.authMode === 'register' && password !== $('#auth-confirm').value) {
+    if (registering && password !== $('#auth-confirm').value) {
       return showAuthError('הסיסמאות לא תואמות');
+    }
+    if (registering && !state.avatarDraft) {
+      return showAuthError('צריך להוסיף תמונת פרופיל לפני שממשיכים');
     }
 
     const btn = $('#auth-submit');
     btn.disabled = true;
-    btn.textContent = state.authMode === 'login' ? 'מתחבר...' : 'יוצר חשבון...';
+    btn.textContent = registering ? 'יוצר חשבון...' : 'מתחבר...';
 
     try {
-      const path = state.authMode === 'login' ? '/api/login' : '/api/register';
-      const data = await apiPost(path, { name, password });
+      const path = registering ? '/api/register' : '/api/login';
+      const payload = registering
+        ? { name, password, avatar: state.avatarDraft, bio: $('#auth-bio').value.trim() }
+        : { name, password };
+      const data = await apiPost(path, payload);
       store.set('cc_last_name', data.user.name);
       state.session = { token: data.token, user: data.user };
       store.set('cc_session', state.session);
       $('#auth-password').value = '';
       $('#auth-confirm').value = '';
+      $('#auth-bio').value = '';
+      state.avatarDraft = '';
       enterChat();
     } catch (err) {
       setAuthMode(state.authMode);
@@ -318,11 +432,27 @@
     connect();
   }
 
+  function applyAvatar(node, user) {
+    if (!node) return;
+    const name = user && user.name ? user.name : '';
+    const avatar = user && user.avatar ? user.avatar : '';
+    if (user && user.color) node.style.background = user.color;
+    if (avatar) {
+      node.textContent = '';
+      node.style.backgroundImage = 'url("' + avatar + '")';
+      node.style.backgroundSize = 'cover';
+      node.style.backgroundPosition = 'center';
+      node.classList.add('has-img');
+    } else {
+      node.style.backgroundImage = '';
+      node.classList.remove('has-img');
+      node.textContent = initialOf(name);
+    }
+  }
+
   function setChatUser(user) {
     $('#me-name').textContent = user.name;
-    const av = $('#me-avatar');
-    av.textContent = initialOf(user.name);
-    av.style.background = user.color;
+    applyAvatar($('#me-avatar'), user);
   }
 
   function showEmptyState() {
@@ -345,7 +475,13 @@
     state.messageIds.clear();
     state.lastRender = { userId: null, ts: 0, dayKey: null };
     state.online = [];
+    state.users = new Map();
+    state.roles = [];
+    state.userRoles = {};
+    state.polls = [];
+    state.reactions.clear();
     renderOnline();
+    renderPollsBadge();
     hideNewMsgBtn();
     $('#msg-input').value = '';
     autoResizeInput();
@@ -469,8 +605,18 @@
         store.set('cc_session', state.session);
         setChatUser(data.user);
       }
+      state.users = new Map((data.users || []).map((u) => [Number(u.id), u]));
+      if (data.user) {
+        const existing = state.users.get(Number(data.user.id)) || {};
+        state.users.set(Number(data.user.id), { ...existing, ...data.user });
+      }
+      state.roles = data.roles || [];
+      state.userRoles = data.userRoles || {};
+      state.reactions.clear();
+      state.polls = data.polls || [];
       state.online = data.online || [];
       renderOnline();
+      renderPollsBadge();
       for (const msg of data.history || []) appendMessage(msg, false);
       scrollToBottom(true);
       setConnStatus('online', 'מחובר');
@@ -483,6 +629,7 @@
     } else if (data.type === 'presence') {
       state.online = data.online || [];
       renderOnline();
+      if (state.profile.userId) renderProfileStatus();
       if (adminState.open) refreshAdminData();
     } else if (data.type === 'locked') {
       showLock(data.message || '');
@@ -491,8 +638,12 @@
       toast('החשבון שלך שוחרר מהנעילה');
     } else if (data.type === 'notice') {
       queueNotice(data.text);
+    } else if (data.type === 'update') {
+      showUpdateModal(data.text);
     } else if (data.type === 'admin_open') {
       openAdminPanel();
+    } else if (data.type === 'admin_denied') {
+      toast('רק מנהלים יכולים לפתוח את פאנל המנהלים');
     } else if (data.type === 'admin_result') {
       const cb = adminState.pending.get(data.reqId);
       if (cb) {
@@ -501,12 +652,35 @@
       }
     } else if (data.type === 'user_renamed') {
       onUserRenamed(data.userId, data.name);
+    } else if (data.type === 'user_updated') {
+      onUserUpdated(data.user);
+    } else if (data.type === 'user_deleted') {
+      onUserDeleted(data.userId);
+    } else if (data.type === 'roles') {
+      state.roles = data.roles || [];
+      state.userRoles = data.userRoles || {};
+      refreshRoleChips();
+      renderAssignList();
     } else if (data.type === 'message_deleted') {
       removeMessageNode(data.id);
     } else if (data.type === 'messages_deleted') {
       for (const id of data.ids || []) removeMessageNode(id);
     } else if (data.type === 'messages_cleared') {
       clearAllMessages();
+    } else if (data.type === 'reaction_update') {
+      onReactionUpdate(data.messageId, data.reactions);
+    } else if (data.type === 'polls_update') {
+      updatePolls(data.polls, true);
+    } else if (data.type === 'profile_data') {
+      onProfileData(data.profile);
+    } else if (data.type === 'profile_saved') {
+      const cb = state.pendingProfile.get(data.reqId);
+      if (cb) {
+        state.pendingProfile.delete(data.reqId);
+        cb(data);
+      }
+    } else if (data.type === 'action_error') {
+      toast(data.message || 'משהו לא הצליח');
     }
   }
 
@@ -523,6 +697,8 @@
     const enabled = state.connOnline && !state.locked;
     $('#btn-send').disabled = !enabled;
     $('#msg-input').disabled = !enabled;
+    $('#btn-mic').disabled = !enabled;
+    if (!enabled && state.rec) stopRecording(true);
   }
 
   // ===================== נעילה =====================
@@ -571,6 +747,41 @@
     return chars.length ? chars[0].toUpperCase() : '?';
   }
 
+  function rolesOf(userId) {
+    const ids = state.userRoles[String(userId)] || [];
+    return ids.map((id) => state.roles.find((r) => r.id === id)).filter(Boolean);
+  }
+
+  function roleChip(role, big) {
+    const chip = el('span', 'role-chip' + (big ? ' role-chip-lg' : ''));
+    chip.style.setProperty('--rc', role.color);
+    chip.appendChild(el('span', 'role-ico', role.icon));
+    chip.appendChild(el('span', 'role-name', role.name));
+    return chip;
+  }
+
+  function appendRoleChips(container, userId) {
+    const roles = rolesOf(userId);
+    for (const role of roles.slice(0, 3)) container.appendChild(roleChip(role));
+    if (roles.length > 3) container.appendChild(el('span', 'role-more', '+' + (roles.length - 3)));
+  }
+
+  function refreshRoleChips() {
+    document.querySelectorAll('#messages .msg').forEach((node) => {
+      const meta = node.querySelector('.msg-meta');
+      if (!meta) return;
+      meta.querySelectorAll('.role-chip, .role-more').forEach((n) => n.remove());
+      appendRoleChips(meta, Number(node.dataset.userId));
+    });
+    renderOnline();
+    if (adminState.open) {
+      renderAdminUsers();
+      renderAdminRoles();
+    }
+    if (state.profile.userId) renderProfile();
+    renderAssignList();
+  }
+
   function renderOnline() {
     $('#online-count').textContent = String(state.online.length);
     const list = $('#online-list');
@@ -582,11 +793,14 @@
       return a.name.localeCompare(b.name, 'he');
     });
     for (const user of sorted) {
-      const item = el('div', 'online-item');
-      const av = el('div', 'avatar', initialOf(user.name));
-      av.style.background = user.color;
+      const item = el('div', 'online-item clickable');
+      item.title = 'לחצו לצפייה בפרופיל';
+      const info = state.users.get(Number(user.id)) || user;
+      const av = el('div', 'avatar');
+      applyAvatar(av, { name: user.name, color: user.color, avatar: info.avatar });
       item.append(av, el('span', 'name', user.name));
       if (me && user.id === me.id) item.appendChild(el('span', 'you-tag', '(אתה)'));
+      item.addEventListener('click', () => openProfile(user.id));
       list.appendChild(item);
     }
   }
@@ -614,15 +828,117 @@
     return d.toLocaleDateString('he-IL', opts);
   }
 
+  function voiceUrl(audio) {
+    return endpoints().http + '/voice/' + encodeURIComponent(audio);
+  }
+
+  function fmtDuration(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function buildReactionsRow(messageId) {
+    const row = el('div', 'reactions');
+    row.dataset.for = String(messageId);
+    fillReactionsRow(row, messageId);
+    return row;
+  }
+
+  function fillReactionsRow(row, messageId) {
+    row.innerHTML = '';
+    const list = state.reactions.get(Number(messageId)) || [];
+    const meId = myId();
+    row.classList.toggle('empty', list.length === 0);
+    for (const r of list) {
+      const pill = el('button', 'reaction-pill' + (r.users.includes(meId) ? ' mine' : ''));
+      pill.type = 'button';
+      pill.title = r.users.length + ' תגובות';
+      pill.append(el('span', 'reaction-emoji', r.emoji), el('span', 'reaction-count', String(r.users.length)));
+      pill.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sendReact(messageId, r.emoji);
+      });
+      row.appendChild(pill);
+    }
+    const add = el('button', 'reaction-add');
+    add.type = 'button';
+    add.title = 'הוסף תגובה';
+    add.textContent = '😊+';
+    add.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openEmojiPicker(add, Number(messageId));
+    });
+    row.appendChild(add);
+  }
+
+  function sendReact(messageId, emoji) {
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    state.ws.send(JSON.stringify({ type: 'react', messageId: Number(messageId), emoji }));
+  }
+
+  function hideEmojiPicker() {
+    const picker = $('#emoji-picker');
+    if (picker) picker.classList.add('hidden');
+  }
+
+  function openEmojiPicker(anchor, messageId) {
+    const picker = $('#emoji-picker');
+    if (!picker.classList.contains('hidden') && picker.dataset.for === String(messageId)) {
+      picker.classList.add('hidden');
+      return;
+    }
+    picker.innerHTML = '';
+    picker.dataset.for = String(messageId);
+    for (const emoji of REACTION_EMOJIS) {
+      const b = el('button', 'emoji-opt', emoji);
+      b.type = 'button';
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        picker.classList.add('hidden');
+        sendReact(messageId, emoji);
+      });
+      picker.appendChild(b);
+    }
+    picker.classList.remove('hidden');
+    const r = anchor.getBoundingClientRect();
+    const pw = picker.offsetWidth;
+    const ph = picker.offsetHeight;
+    const top = r.top - ph - 8 < 8 ? r.bottom + 8 : r.top - ph - 8;
+    const left = Math.min(window.innerWidth - pw - 10, Math.max(10, r.left - pw / 2 + r.width / 2));
+    picker.style.top = top + 'px';
+    picker.style.left = left + 'px';
+  }
+
+  function onReactionUpdate(messageId, reactions) {
+    const id = Number(messageId);
+    state.reactions.set(id, Array.isArray(reactions) ? reactions : []);
+    const row = document.querySelector('.msg[data-id="' + id + '"] .reactions');
+    if (row) fillReactionsRow(row, id);
+  }
+
+  function buildVoiceBubble(msg) {
+    const bubble = el('div', 'bubble voice-bubble');
+    const audio = el('audio', 'voice-audio');
+    audio.controls = true;
+    audio.preload = 'none';
+    audio.src = voiceUrl(msg.audio);
+    bubble.appendChild(audio);
+    bubble.appendChild(el('span', 'bubble-time', fmtTime(msg.ts)));
+    return bubble;
+  }
+
   function buildMessageNode(msg, mine, grouped) {
     const wrap = el('div', 'msg ' + (mine ? 'mine' : 'other') + (grouped ? ' cont' : ''));
     wrap.dataset.id = String(msg.id);
     wrap.dataset.userId = String(msg.userId);
+    const info = state.users.get(Number(msg.userId)) || {};
 
     if (!mine && !grouped) {
-      const av = el('div', 'avatar', initialOf(msg.name));
-      av.style.background = msg.color;
+      const av = el('div', 'avatar');
       av.dataset.userId = String(msg.userId);
+      av.title = 'לחצו לצפייה בפרופיל';
+      applyAvatar(av, { name: msg.name, color: msg.color, avatar: info.avatar });
+      av.addEventListener('click', () => openProfile(msg.userId));
       wrap.appendChild(av);
     }
 
@@ -632,13 +948,19 @@
       const nameEl = el('span', 'msg-name', msg.name);
       nameEl.style.color = msg.color;
       meta.appendChild(nameEl);
+      appendRoleChips(meta, msg.userId);
       body.appendChild(meta);
     }
 
-    const bubble = el('div', 'bubble');
-    bubble.appendChild(el('span', 'bubble-text', msg.text));
-    bubble.appendChild(el('span', 'bubble-time', fmtTime(msg.ts)));
-    body.appendChild(bubble);
+    if (msg.kind === 'voice' && msg.audio) {
+      body.appendChild(buildVoiceBubble(msg));
+    } else {
+      const bubble = el('div', 'bubble');
+      bubble.appendChild(el('span', 'bubble-text', msg.text));
+      bubble.appendChild(el('span', 'bubble-time', fmtTime(msg.ts)));
+      body.appendChild(bubble);
+    }
+    body.appendChild(buildReactionsRow(msg.id));
     wrap.appendChild(body);
     return wrap;
   }
@@ -647,13 +969,14 @@
     if (!msg || state.messageIds.has(msg.id)) return;
     if (!state.session || !state.session.user) return;
     state.messageIds.add(msg.id);
+    state.reactions.set(Number(msg.id), Array.isArray(msg.reactions) ? msg.reactions : []);
 
     const box = $('#messages');
     const empty = $('#empty-state');
     if (empty) empty.remove();
 
     const wasNearBottom = isNearBottom();
-    const mine = msg.userId === state.session.user.id;
+    const mine = msg.userId === myId();
     const dayKey = dayKeyOf(msg.ts);
     const sameDay = state.lastRender.dayKey === dayKey;
     const grouped =
@@ -682,10 +1005,12 @@
   function removeMessageNode(id) {
     const num = Number(id);
     state.messageIds.delete(num);
+    state.reactions.delete(num);
     const node = document.querySelector('.msg[data-id="' + num + '"]');
     if (node) node.remove();
     if (!document.querySelector('#messages .msg')) {
       document.querySelectorAll('#messages .day-sep').forEach((n) => n.remove());
+      state.lastRender = { userId: null, ts: 0, dayKey: null };
       showEmptyState();
     }
   }
@@ -693,26 +1018,83 @@
   function clearAllMessages() {
     document.querySelectorAll('#messages .msg, #messages .day-sep').forEach((n) => n.remove());
     state.messageIds.clear();
+    state.reactions.clear();
     state.lastRender = { userId: null, ts: 0, dayKey: null };
     hideNewMsgBtn();
     showEmptyState();
   }
 
+  function refreshUserAvatarAndName(userId) {
+    const id = Number(userId);
+    const u = state.users.get(id);
+    if (!u) return;
+    document.querySelectorAll('.msg[data-user-id="' + id + '"]').forEach((node) => {
+      const av = node.querySelector('.avatar');
+      if (av) applyAvatar(av, u);
+      const nameEl = node.querySelector('.msg-name');
+      if (nameEl) {
+        nameEl.textContent = u.name;
+        nameEl.style.color = u.color;
+      }
+    });
+  }
+
   function onUserRenamed(userId, name) {
     const id = Number(userId);
     if (!name || !Number.isInteger(id)) return;
-    document.querySelectorAll('.msg[data-user-id="' + id + '"] .msg-name').forEach((n) => {
-      n.textContent = name;
-    });
-    document.querySelectorAll('.msg[data-user-id="' + id + '"] .avatar').forEach((a) => {
-      a.textContent = initialOf(name);
-    });
+    const existing = state.users.get(id);
+    state.users.set(id, { ...(existing || {}), id, name });
+    refreshUserAvatarAndName(id);
+    state.online = state.online.map((o) => (o.id === id ? { ...o, name } : o));
     if (state.session && state.session.user && state.session.user.id === id) {
       state.session.user.name = name;
       store.set('cc_session', state.session);
       setChatUser(state.session.user);
     }
+    renderOnline();
     if (adminState.open) refreshAdminData();
+    if (state.profile.userId === id) renderProfile();
+  }
+
+  function onUserUpdated(user) {
+    if (!user || !Number.isInteger(Number(user.id))) return;
+    const id = Number(user.id);
+    const merged = { ...(state.users.get(id) || {}), ...user, id };
+    state.users.set(id, merged);
+    const me = state.session && state.session.user;
+    if (me && me.id === id) {
+      const wasAdmin = !!me.isAdmin;
+      Object.assign(state.session.user, {
+        name: merged.name,
+        color: merged.color,
+        avatar: merged.avatar,
+        bio: merged.bio,
+        isAdmin: merged.isAdmin,
+      });
+      store.set('cc_session', state.session);
+      setChatUser(state.session.user);
+      if (wasAdmin && !merged.isAdmin && adminState.open) {
+        closeAdminPanel();
+        toast('ההרשאה שלך כמנהל בוטלה');
+      }
+    }
+    refreshUserAvatarAndName(id);
+    renderOnline();
+    if (adminState.open) renderAdminUsers();
+    if (state.profile.userId === id) renderProfile();
+    if (pollsModalOpen()) renderPollsList();
+  }
+
+  function onUserDeleted(userId) {
+    const id = Number(userId);
+    state.users.delete(id);
+    delete state.userRoles[String(id)];
+    if (state.profile.userId === id) closeProfile();
+    if (adminState.open) {
+      renderAdminUsers();
+      renderAdminRoles();
+    }
+    renderOnline();
   }
 
   function isNearBottom() {
@@ -762,6 +1144,438 @@
     input.focus();
   }
 
+  // ===================== הודעות קוליות =====================
+
+  function pickRecorderMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const list = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    for (const m of list) {
+      try {
+        if (MediaRecorder.isTypeSupported(m)) return m;
+      } catch {}
+    }
+    return '';
+  }
+
+  async function startRecording() {
+    if (state.rec || state.locked) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      return toast('הקלטה קולית לא נתמכת במכשיר הזה');
+    }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      return toast('לא הצלחתי לגשת למיקרופון - בדקו הרשאות');
+    }
+    const mime = pickRecorderMime();
+    let recorder;
+    try {
+      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      return toast('הקלטה קולית לא נתמכת במכשיר הזה');
+    }
+    const rec = {
+      stream,
+      recorder,
+      chunks: [],
+      canceled: false,
+      startTs: Date.now(),
+      timer: null,
+      autoTimer: null,
+      mime: String(recorder.mimeType || mime || 'audio/webm').split(';')[0].trim(),
+    };
+    state.rec = rec;
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size) rec.chunks.push(ev.data);
+    };
+    recorder.onstop = () => finalizeRecording(rec);
+    try {
+      recorder.start(250);
+    } catch {
+      state.rec = null;
+      stream.getTracks().forEach((t) => t.stop());
+      return toast('לא הצלחתי להתחיל הקלטה');
+    }
+    $('#msg-form').classList.add('recording');
+    $('#rec-bar').classList.remove('hidden');
+    $('#rec-time').textContent = '0:00';
+    rec.timer = setInterval(() => {
+      const sec = Math.floor((Date.now() - rec.startTs) / 1000);
+      $('#rec-time').textContent = fmtDuration(sec);
+    }, 250);
+    rec.autoTimer = setTimeout(() => stopRecording(false), 90000);
+  }
+
+  function stopRecording(canceled) {
+    const rec = state.rec;
+    if (!rec) return;
+    rec.canceled = !!canceled;
+    clearInterval(rec.timer);
+    clearTimeout(rec.autoTimer);
+    state.rec = null;
+    try {
+      if (rec.recorder.state !== 'inactive') rec.recorder.stop();
+    } catch {}
+    try {
+      rec.stream.getTracks().forEach((t) => t.stop());
+    } catch {}
+    $('#msg-form').classList.remove('recording');
+    $('#rec-bar').classList.add('hidden');
+  }
+
+  async function finalizeRecording(rec) {
+    if (rec.canceled) return;
+    const blob = new Blob(rec.chunks, { type: rec.mime });
+    const duration = Math.min(120, (Date.now() - rec.startTs) / 1000);
+    if (!blob.size || duration < 0.5) return toast('ההקלטה קצרה מדי');
+    if (blob.size > 2800000) return toast('ההקלטה ארוכה מדי - נסו הקלטה קצרה יותר');
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    let data = '';
+    try {
+      const buf = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      const CH = 0x8000;
+      for (let i = 0; i < bytes.length; i += CH) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+      }
+      data = btoa(binary);
+    } catch {
+      return toast('לא הצלחתי לעבד את ההקלטה');
+    }
+    state.ws.send(JSON.stringify({ type: 'send_voice', data, mime: rec.mime, duration: Math.round(duration * 10) / 10 }));
+    scrollToBottom(false);
+  }
+
+  // ===================== פרופילים =====================
+
+  function fetchProfile(id) {
+    if (!canSend()) return;
+    state.ws.send(JSON.stringify({ type: 'get_profile', userId: Number(id) }));
+  }
+
+  function openProfile(userId) {
+    const id = Number(userId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (!state.users.get(id) && id !== myId()) return;
+    state.profile.userId = id;
+    state.profile.editing = false;
+    state.profile.draftAvatar = '';
+    renderProfile();
+    $('#profile-modal').classList.remove('hidden');
+    fetchProfile(id);
+  }
+
+  function closeProfile() {
+    $('#profile-modal').classList.add('hidden');
+    state.profile.userId = null;
+    state.profile.editing = false;
+    state.profile.draftAvatar = '';
+  }
+
+  function renderProfileStatus() {
+    const id = state.profile.userId;
+    if (!id) return;
+    const st = $('#profile-status');
+    const online = state.online.some((o) => o.id === id);
+    st.textContent = online ? '● מחובר עכשיו' : '○ לא מחובר';
+    st.classList.toggle('on', online);
+  }
+
+  function renderProfile() {
+    const id = state.profile.userId;
+    if (!id) return;
+    const isSelf = id === myId();
+    const u = state.users.get(id) || (isSelf ? state.session.user : null);
+    if (!u) return;
+    const av = $('#profile-avatar');
+    av.style.background = u.color || '#7c6cff';
+    applyAvatar(av, u);
+    const nameEl = $('#profile-name');
+    nameEl.textContent = u.name;
+    nameEl.style.color = u.color || '';
+    const badges = $('#profile-badges');
+    badges.innerHTML = '';
+    if (u.isAdmin) badges.appendChild(el('span', 'adm-badge admin', '👑 מנהל'));
+    if (isSelf) badges.appendChild(el('span', 'adm-badge me', 'אתה'));
+    for (const role of rolesOf(id)) badges.appendChild(roleChip(role, true));
+    renderProfileStatus();
+    const bio = $('#profile-bio');
+    const hasBio = !!(u.bio && u.bio.trim());
+    bio.textContent = hasBio ? u.bio : (isSelf ? 'עוד לא כתבת על עצמך - לחצו על "ערוך פרופיל"' : 'אין תיאור עדיין');
+    bio.classList.toggle('empty', !hasBio);
+    const meta = $('#profile-meta');
+    if (u.createdAt) {
+      const d = new Date(Number(u.createdAt));
+      meta.textContent = 'הצטרף/ה ב-' + d.toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
+    } else {
+      meta.textContent = '';
+    }
+    $('#btn-profile-edit').classList.toggle('hidden', !isSelf);
+    $('#profile-view').classList.remove('hidden');
+    $('#profile-edit').classList.add('hidden');
+  }
+
+  function startProfileEdit() {
+    const id = state.profile.userId;
+    const me = state.session && state.session.user;
+    if (!id || !me || id !== me.id) return;
+    state.profile.editing = true;
+    state.profile.draftAvatar = '';
+    const u = state.users.get(id) || me;
+    const avEl = $('#profile-avatar-edit');
+    avEl.style.background = u.color || '#7c6cff';
+    applyAvatar(avEl, u);
+    $('#profile-bio-input').value = u.bio || '';
+    $('#profile-view').classList.add('hidden');
+    $('#profile-edit').classList.remove('hidden');
+    $('#profile-bio-input').focus();
+  }
+
+  async function onPickProfileAvatar() {
+    const dataUrl = await pickImageFile();
+    if (!dataUrl) return;
+    try {
+      const shrunk = await shrinkImage(dataUrl, 128, 0.82);
+      state.profile.draftAvatar = shrunk;
+      const me = state.session.user;
+      const avEl = $('#profile-avatar-edit');
+      avEl.style.background = me.color || '#7c6cff';
+      applyAvatar(avEl, { name: me.name, color: me.color, avatar: shrunk });
+    } catch {
+      toast('לא הצלחתי לטעון את התמונה');
+    }
+  }
+
+  function saveProfileEdit() {
+    const me = state.session && state.session.user;
+    if (!me) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    const bio = $('#profile-bio-input').value.trim().slice(0, 200);
+    const avatar = state.profile.draftAvatar || '';
+    const reqId = ++state.profileSeq;
+    const btn = $('#btn-profile-save');
+    btn.disabled = true;
+    const timer = setTimeout(() => {
+      if (state.pendingProfile.has(reqId)) {
+        state.pendingProfile.delete(reqId);
+        btn.disabled = false;
+        toast('השרת לא הגיב, נסה שוב');
+      }
+    }, 8000);
+    state.pendingProfile.set(reqId, (res) => {
+      clearTimeout(timer);
+      btn.disabled = false;
+      if (!res.ok) return toast(res.error || 'לא הצלחתי לשמור את הפרופיל');
+      state.profile.editing = false;
+      state.profile.draftAvatar = '';
+      toast('הפרופיל עודכן');
+      renderProfile();
+    });
+    state.ws.send(JSON.stringify({ type: 'profile_save', reqId, avatar, bio }));
+  }
+
+  function onProfileData(profile) {
+    if (!profile || !profile.id) return;
+    const id = Number(profile.id);
+    const merged = { ...(state.users.get(id) || {}), ...profile, id };
+    state.users.set(id, merged);
+    if (Array.isArray(profile.roles)) state.userRoles[String(id)] = profile.roles;
+    if (state.profile.userId === id) renderProfile();
+    const me = state.session && state.session.user;
+    if (me && me.id === id) {
+      me.avatar = merged.avatar;
+      me.bio = merged.bio;
+      me.isAdmin = merged.isAdmin;
+      store.set('cc_session', state.session);
+      setChatUser(me);
+    }
+  }
+
+  // ===================== סקרים =====================
+
+  function pollsModalOpen() {
+    const m = $('#polls-modal');
+    return !!m && !m.classList.contains('hidden');
+  }
+
+  function openPollsModal() {
+    renderPollsList();
+    $('#polls-modal').classList.remove('hidden');
+  }
+
+  function closePollsModal() {
+    $('#polls-modal').classList.add('hidden');
+  }
+
+  function updatePolls(polls, announce) {
+    const prev = new Set(state.polls.map((p) => p.id));
+    state.polls = Array.isArray(polls) ? polls : [];
+    renderPollsBadge();
+    if (pollsModalOpen()) renderPollsList();
+    if (announce) {
+      const meId = myId();
+      for (const p of state.polls) {
+        if (!prev.has(p.id) && p.createdBy !== meId) toast('סקר חדש: ' + p.question);
+      }
+    }
+  }
+
+  function renderPollsBadge() {
+    const id = myId();
+    const open = state.polls.filter((p) => !p.closed && !p.voters.some((v) => v.includes(id))).length;
+    const b = $('#polls-badge');
+    if (!b) return;
+    b.textContent = String(open);
+    b.classList.toggle('hidden', open === 0);
+  }
+
+  function sendPollAdmin(action, pollId) {
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    state.ws.send(JSON.stringify({ type: action, pollId: Number(pollId) }));
+  }
+
+  function pollMiniBtn(label, onClick, danger) {
+    const b = el('button', 'poll-mini' + (danger ? ' danger' : ''), label);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function renderPollsList() {
+    const wrap = $('#polls-list');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const me = state.session && state.session.user;
+    const isAdmin = !!(me && me.isAdmin);
+    if (!state.polls.length) {
+      wrap.appendChild(el('div', 'adm-empty', 'עוד אין סקרים - צרו את הסקר הראשון!'));
+      return;
+    }
+    for (const p of state.polls) {
+      const card = el('div', 'poll-card' + (p.closed ? ' closed' : ''));
+      const head = el('div', 'poll-head');
+      head.appendChild(el('div', 'poll-question', p.question));
+      head.appendChild(el('div', 'poll-meta', 'נשאל על ידי ' + p.creatorName + ' · ' + fmtTime(p.createdAt) + (p.closed ? ' · סגור' : '')));
+      card.appendChild(head);
+      const total = p.voters.reduce((sum, v) => sum + v.length, 0);
+      p.options.forEach((text, idx) => {
+        const voters = p.voters[idx] || [];
+        const count = voters.length;
+        const pct = total ? Math.round((count / total) * 100) : 0;
+        const mine = !!me && voters.includes(me.id);
+        const opt = el('button', 'poll-opt' + (mine ? ' mine' : '') + (p.closed ? ' is-closed' : ''));
+        opt.type = 'button';
+        opt.disabled = !!p.closed;
+        const bar = el('span', 'poll-bar');
+        bar.style.width = pct + '%';
+        const rowTop = el('span', 'poll-opt-row');
+        rowTop.append(
+          el('span', 'poll-opt-text', (mine ? '✓ ' : '') + text),
+          el('span', 'poll-opt-count', count + ' · ' + pct + '%')
+        );
+        opt.append(bar, rowTop);
+        opt.addEventListener('click', () => {
+          if (p.closed) return;
+          if (!canSend()) return toast('אין חיבור לשרת כרגע');
+          state.ws.send(JSON.stringify({ type: 'poll_vote', pollId: p.id, optionIdx: idx }));
+        });
+        card.appendChild(opt);
+      });
+      const foot = el('div', 'poll-foot');
+      foot.appendChild(el('span', 'poll-total', total ? total + ' הצביעו' : 'אף אחד עוד לא הצביע'));
+      const canManage = !!me && (isAdmin || p.createdBy === me.id);
+      if (canManage) {
+        foot.appendChild(pollMiniBtn(p.closed ? 'פתח מחדש' : 'סגור סקר', () => sendPollAdmin('poll_close', p.id)));
+        foot.appendChild(pollMiniBtn('מחק', async () => {
+          const val = await openAdminDialog({
+            title: 'מחיקת סקר',
+            hint: 'למחוק את הסקר "' + p.question + '"? אי אפשר לבטל את זה.',
+            input: false,
+            confirmText: 'מחק סקר',
+            danger: true,
+          });
+          if (val === null) return;
+          sendPollAdmin('poll_delete', p.id);
+        }, true));
+      }
+      card.appendChild(foot);
+      wrap.appendChild(card);
+    }
+  }
+
+  function updatePollAddBtn() {
+    const count = $('#poll-options').querySelectorAll('.poll-opt-edit').length;
+    $('#btn-poll-add-opt').disabled = count >= 6;
+  }
+
+  function addPollOptionRow(value) {
+    const wrap = $('#poll-options');
+    const rows = wrap.querySelectorAll('.poll-opt-edit');
+    if (rows.length >= 6) return toast('אפשר עד 6 אפשרויות');
+    const row = el('div', 'poll-opt-edit');
+    const input = el('input');
+    input.type = 'text';
+    input.maxLength = 80;
+    input.placeholder = 'אפשרות ' + (rows.length + 1);
+    input.value = value || '';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    const rm = el('button', 'poll-opt-rm', '✕');
+    rm.type = 'button';
+    rm.title = 'הסר אפשרות';
+    rm.addEventListener('click', () => {
+      if (wrap.querySelectorAll('.poll-opt-edit').length <= 2) return toast('צריך לפחות 2 אפשרויות');
+      row.remove();
+      updatePollAddBtn();
+    });
+    row.append(input, rm);
+    wrap.appendChild(row);
+    updatePollAddBtn();
+  }
+
+  function openPollNewModal() {
+    $('#poll-question').value = '';
+    const wrap = $('#poll-options');
+    wrap.innerHTML = '';
+    addPollOptionRow('');
+    addPollOptionRow('');
+    $('#poll-modal').classList.remove('hidden');
+    $('#poll-question').focus();
+  }
+
+  function closePollNewModal() {
+    $('#poll-modal').classList.add('hidden');
+  }
+
+  function submitPollCreate() {
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    const question = $('#poll-question').value.trim();
+    if (question.length < 2) return toast('כתבו שאלה לסקר');
+    const options = [...$('#poll-options').querySelectorAll('.poll-opt-edit input')]
+      .map((i) => i.value.trim())
+      .filter((v) => v.length > 0);
+    if (options.length < 2) return toast('צריך לפחות 2 אפשרויות');
+    if (options.length > 6) return toast('אפשר עד 6 אפשרויות');
+    state.ws.send(JSON.stringify({ type: 'poll_create', question, options }));
+    closePollNewModal();
+    toast('הסקר פורסם!');
+  }
+
+  // ===================== עדכון גדול =====================
+
+  function showUpdateModal(text) {
+    if (typeof text !== 'string' || !text.trim()) return;
+    $('#update-text').textContent = text.trim();
+    $('#update-modal').classList.remove('hidden');
+  }
+
+  function hideUpdateModal() {
+    $('#update-modal').classList.add('hidden');
+  }
+
   // ===================== פאנל המנהלים =====================
 
   const ICONS = {
@@ -771,6 +1585,8 @@
     ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.7 5.7l12.6 12.6"/></svg>',
     msg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.2-3.3A8 8 0 1 1 21 12z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>',
+    crown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5L3 8z"/></svg>',
+    tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4L12 22 2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>',
   };
 
   const adminState = {
@@ -781,6 +1597,8 @@
     stats: { users: 0, online: 0, messages: 0 },
     pending: new Map(),
     seq: 0,
+    roleEditing: null,
+    assignUser: null,
   };
 
   function adminRequest(action, params) {
@@ -806,12 +1624,15 @@
     adminState.open = true;
     $('#admin-panel').classList.remove('hidden');
     switchAdminTab(adminState.tab || 'users');
+    renderAdminRoles();
     refreshAdminData();
   }
 
   function closeAdminPanel() {
     if (!adminState.open) return;
     adminState.open = false;
+    closeRoleModal();
+    closeAssignModal();
     $('#admin-panel').classList.add('hidden');
   }
 
@@ -819,8 +1640,10 @@
     adminState.tab = tab;
     document.querySelectorAll('.admin-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
     $('#admin-sec-users').classList.toggle('hidden', tab !== 'users');
+    $('#admin-sec-roles').classList.toggle('hidden', tab !== 'roles');
     $('#admin-sec-messages').classList.toggle('hidden', tab !== 'messages');
     $('#admin-sec-general').classList.toggle('hidden', tab !== 'general');
+    if (tab === 'roles') renderAdminRoles();
   }
 
   async function refreshAdminData() {
@@ -877,22 +1700,28 @@
       const isSelf = !!me && u.id === me.id;
       const row = el('div', 'adm-user' + (u.banned ? ' is-banned' : '') + (u.locked ? ' is-locked' : ''));
 
-      const av = el('div', 'avatar', initialOf(u.name));
+      const av = el('div', 'avatar');
       av.style.background = u.color;
+      applyAvatar(av, u);
 
       const info = el('div', 'adm-user-info');
       const nameLine = el('div', 'adm-user-name');
       nameLine.appendChild(el('span', '', u.name));
       if (isSelf) nameLine.appendChild(el('span', 'adm-badge me', 'אתה'));
+      if (u.isAdmin) nameLine.appendChild(el('span', 'adm-badge admin', '👑 מנהל'));
       nameLine.appendChild(el('span', 'adm-badge ' + (u.online ? 'online' : 'offline'), u.online ? 'מחובר' : 'לא מחובר'));
       if (u.banned) nameLine.appendChild(el('span', 'adm-badge banned', 'חסום'));
       if (u.locked) nameLine.appendChild(el('span', 'adm-badge locked', 'נעול'));
+      for (const role of rolesOf(u.id)) nameLine.appendChild(roleChip(role));
       info.appendChild(nameLine);
       if (u.locked && u.lockMsg) info.appendChild(el('div', 'adm-user-note', 'הודעת נעילה: ' + u.lockMsg));
 
       const actions = el('div', 'adm-actions');
+      const roleBtn = admBtn('רולים', ICONS.tag, () => openAssignModal(u));
       actions.append(
         admBtn('שם', ICONS.pencil, () => adminRename(u), null, isSelf),
+        admBtn(u.isAdmin ? 'הסר ניהול' : 'עשה מנהל', ICONS.crown, () => adminToggleAdmin(u), 'warn', isSelf),
+        roleBtn,
         admBtn(u.locked ? 'שחרר' : 'נעל', u.locked ? ICONS.unlock : ICONS.lock, () => adminToggleLock(u), 'warn', isSelf),
         admBtn(u.banned ? 'בטל חסימה' : 'חסום', ICONS.ban, () => adminToggleBan(u), 'warn', isSelf),
         admBtn('הודעה למסך', ICONS.msg, () => adminSendNotice(u)),
@@ -1118,16 +1947,221 @@
     toast('ההודעה נשלחה לכל המחוברים');
   }
 
+  async function adminUpdateAll() {
+    const val = await openAdminDialog({
+      title: 'עדכון גדול לכולם 🚀',
+      hint: 'העדכון יוצג לכל מי שמחובר כרגע בחלון "עדכון גדול יצא!" עם הטקסט שתכתוב.',
+      placeholder: 'כתוב את תוכן העדכון...',
+      multiline: true,
+      maxlength: 1500,
+      confirmText: 'שלח עדכון',
+    });
+    if (val === null) return;
+    if (!val) return toast('כתוב את תוכן העדכון');
+    const res = await adminRequest('update_all', { text: val });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast('העדכון נשלח לכל המחוברים!');
+  }
+
+  async function adminToggleAdmin(u) {
+    const makeAdmin = !u.isAdmin;
+    const val = await openAdminDialog({
+      title: makeAdmin ? 'מינוי מנהל' : 'הסרת הרשאת מנהל',
+      hint: makeAdmin
+        ? u.name + ' יהפוך למנהל ויוכל לפתוח את הפאנל ולשלוט בצ\'אט (לחסום, לנעול, למחוק, ליצור רולים ועוד).'
+        : u.name + ' יפסיק להיות מנהל ולא יוכל יותר לפתוח את פאנל המנהלים.',
+      input: false,
+      confirmText: makeAdmin ? 'עשה מנהל' : 'הסר ניהול',
+      danger: !makeAdmin,
+    });
+    if (val === null) return;
+    const res = await adminRequest('set_admin', { userId: u.id, admin: makeAdmin });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי');
+    toast(makeAdmin ? u.name + ' הוא עכשיו מנהל 👑' : 'הרשאת המנהל של ' + u.name + ' הוסרה');
+    refreshAdminData();
+  }
+
+  function renderAdminRoles() {
+    const list = $('#admin-roles-list');
+    if (!list) return;
+    list.innerHTML = '';
+    $('#admin-roles-summary').textContent = state.roles.length
+      ? state.roles.length + ' רולים' + (state.roles.length >= 24 ? ' (הגעתם למקסימום)' : '')
+      : '';
+    if (!state.roles.length) {
+      list.appendChild(el('div', 'adm-empty', 'עוד אין רולים - לחצו על "צור רול חדש" כדי להתחיל'));
+      return;
+    }
+    for (const role of state.roles) {
+      let holders = 0;
+      for (const key of Object.keys(state.userRoles)) {
+        if ((state.userRoles[key] || []).includes(role.id)) holders++;
+      }
+      const row = el('div', 'adm-role');
+      row.style.setProperty('--rc', role.color);
+      const preview = el('div', 'adm-role-preview');
+      preview.appendChild(roleChip(role, true));
+      const meta = el('div', 'adm-role-meta', holders === 1 ? 'משויך למשתמש אחד' : 'משויך ל-' + holders + ' משתמשים');
+      const info = el('div', 'adm-role-info');
+      info.append(preview, meta);
+      const actions = el('div', 'adm-actions');
+      actions.append(
+        admBtn('ערוך', ICONS.pencil, () => openRoleModal(role)),
+        admBtn('מחק', ICONS.trash, () => adminDeleteRole(role), 'danger')
+      );
+      row.append(info, actions);
+      list.appendChild(row);
+    }
+  }
+
+  function openRoleModal(role) {
+    adminState.roleEditing = role ? { id: role.id } : { id: null };
+    $('#role-modal-title').textContent = role ? 'עריכת רול' : 'רול חדש';
+    $('#role-name').value = role ? role.name : '';
+    $('#role-icon').value = role ? role.icon : '';
+    const color = role && /^#[0-9a-fA-F]{6}$/.test(role.color) ? role.color : NEON_COLORS[0];
+    $('#role-color').value = color;
+    state.roleEditColor = color;
+    buildRoleColors();
+    updateRolePreview();
+    $('#role-modal').classList.remove('hidden');
+    $('#role-name').focus();
+  }
+
+  function closeRoleModal() {
+    const m = $('#role-modal');
+    if (m) m.classList.add('hidden');
+    adminState.roleEditing = null;
+  }
+
+  function buildRoleColors() {
+    const wrap = $('#role-colors');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    const current = (state.roleEditColor || '').toLowerCase();
+    for (const c of NEON_COLORS) {
+      const dot = el('button', 'role-color-dot' + (c === current ? ' active' : ''));
+      dot.type = 'button';
+      dot.style.setProperty('--rc', c);
+      dot.title = c;
+      dot.addEventListener('click', () => {
+        state.roleEditColor = c;
+        $('#role-color').value = c;
+        buildRoleColors();
+        updateRolePreview();
+      });
+      wrap.appendChild(dot);
+    }
+  }
+
+  function updateRolePreview() {
+    const chip = $('#role-preview');
+    if (!chip) return;
+    const name = $('#role-name').value.trim() || 'רול';
+    const icon = Array.from($('#role-icon').value.trim()).slice(0, 3).join('') || '⭐';
+    const color = $('#role-color').value || NEON_COLORS[0];
+    state.roleEditColor = color;
+    chip.style.setProperty('--rc', color);
+    chip.innerHTML = '';
+    chip.append(el('span', 'role-ico', icon), el('span', 'role-name', name));
+  }
+
+  async function saveRoleModal() {
+    const editing = adminState.roleEditing;
+    const name = $('#role-name').value.trim();
+    const icon = $('#role-icon').value.trim();
+    const color = $('#role-color').value;
+    if (name.length < 1 || name.length > 16) return toast('שם הרול צריך להיות בין 1 ל-16 תווים');
+    if (!icon) return toast('בחרו אייקון (אימוג\'י) לרול');
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) return toast('צבע הרול לא תקין');
+    const params = { name, icon, color };
+    let res;
+    if (editing && editing.id) {
+      res = await adminRequest('role_update', { id: editing.id, ...params });
+    } else {
+      res = await adminRequest('role_create', params);
+    }
+    if (!res.ok) return toast(res.error || 'לא הצלחתי לשמור את הרול');
+    closeRoleModal();
+    toast(editing && editing.id ? 'הרול עודכן' : 'הרול נוצר! ' + icon);
+    renderAdminRoles();
+  }
+
+  async function adminDeleteRole(role) {
+    const val = await openAdminDialog({
+      title: 'מחיקת רול',
+      hint: 'למחוק את הרול "' + role.name + '"? הוא יוסר מכל המשתמשים שאליהם הוא משויך.',
+      input: false,
+      confirmText: 'מחק רול',
+      danger: true,
+    });
+    if (val === null) return;
+    const res = await adminRequest('role_delete', { id: role.id });
+    if (!res.ok) return toast(res.error || 'לא הצלחתי למחוק את הרול');
+    toast('הרול נמחק');
+    renderAdminRoles();
+  }
+
+  function openAssignModal(u) {
+    adminState.assignUser = u;
+    $('#assign-title').textContent = 'רולים של ' + u.name;
+    $('#assign-modal').classList.remove('hidden');
+    renderAssignList();
+  }
+
+  function closeAssignModal() {
+    const m = $('#assign-modal');
+    if (m) m.classList.add('hidden');
+    adminState.assignUser = null;
+  }
+
+  function renderAssignList() {
+    const list = $('#assign-list');
+    if (!list) return;
+    if (!$('#assign-modal') || $('#assign-modal').classList.contains('hidden')) return;
+    const user = adminState.assignUser;
+    if (!user) return;
+    list.innerHTML = '';
+    if (!state.roles.length) {
+      list.appendChild(el('div', 'adm-empty', 'עוד אין רולים - צרו רול בלשונית "תפקידים"'));
+      return;
+    }
+    const mine = state.userRoles[String(user.id)] || [];
+    for (const role of state.roles) {
+      const on = mine.includes(role.id);
+      const pill = el('button', 'assign-pill' + (on ? ' on' : ''));
+      pill.type = 'button';
+      pill.append(roleChip(role, true), el('span', 'assign-state', on ? '✓ משויך' : '+ הוסף'));
+      pill.addEventListener('click', async () => {
+        pill.disabled = true;
+        const res = await adminRequest('role_assign', { userId: user.id, roleId: role.id, add: !on });
+        pill.disabled = false;
+        if (!res.ok) toast(res.error || 'לא הצלחתי');
+      });
+      list.appendChild(pill);
+    }
+  }
+
   function resetOverlays() {
     state.locked = false;
     $('#lock-screen').classList.add('hidden');
     $('#admin-dialog').classList.add('hidden');
     adminDialogResolve = null;
     closeAdminPanel();
+    closeProfile();
+    closePollsModal();
+    closePollNewModal();
+    hideUpdateModal();
+    closeRoleModal();
+    closeAssignModal();
+    hideEmojiPicker();
+    if (state.rec) stopRecording(true);
     notices.queue = [];
     $('#notice-modal').classList.add('hidden');
     for (const cb of adminState.pending.values()) cb({ ok: false, error: 'ההתחברות נותקה' });
     adminState.pending.clear();
+    for (const cb of state.pendingProfile.values()) cb({ ok: false, error: 'ההתחברות נותקה' });
+    state.pendingProfile.clear();
     updateComposer();
   }
 
@@ -1137,6 +2171,7 @@
     $('#tab-login').addEventListener('click', () => setAuthMode('login'));
     $('#tab-register').addEventListener('click', () => setAuthMode('register'));
     $('#auth-form').addEventListener('submit', onAuthSubmit);
+    $('#btn-avatar-pick').addEventListener('click', onPickAvatarDraft);
     $('#btn-server-save').addEventListener('click', onSaveServer);
     $('#server-url').addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
@@ -1157,9 +2192,51 @@
       }
     });
 
+    $('#btn-mic').addEventListener('click', () => {
+      if (state.rec) stopRecording(false);
+      else startRecording();
+    });
+    $('#btn-rec-cancel').addEventListener('click', () => stopRecording(true));
+    $('#btn-rec-send').addEventListener('click', () => stopRecording(false));
+
+    $('#me-btn').addEventListener('click', () => {
+      const id = myId();
+      if (id > 0) openProfile(id);
+    });
+
+    $('#btn-polls').addEventListener('click', openPollsModal);
+    $('#btn-polls-close').addEventListener('click', closePollsModal);
+    document.querySelector('#polls-modal .modal-backdrop').addEventListener('click', closePollsModal);
+    $('#btn-poll-new').addEventListener('click', openPollNewModal);
+    $('#btn-poll-add-opt').addEventListener('click', () => addPollOptionRow(''));
+    $('#btn-poll-create').addEventListener('click', submitPollCreate);
+    $('#btn-poll-cancel').addEventListener('click', closePollNewModal);
+    $('#btn-poll-x').addEventListener('click', closePollNewModal);
+    document.querySelector('#poll-modal .modal-backdrop').addEventListener('click', closePollNewModal);
+
+    $('#btn-profile-close').addEventListener('click', closeProfile);
+    document.querySelector('#profile-modal .modal-backdrop').addEventListener('click', closeProfile);
+    $('#btn-profile-edit').addEventListener('click', startProfileEdit);
+    $('#btn-profile-cancel').addEventListener('click', renderProfile);
+    $('#btn-profile-save').addEventListener('click', saveProfileEdit);
+    $('#btn-profile-avatar-pick').addEventListener('click', onPickProfileAvatar);
+
+    $('#btn-update-ok').addEventListener('click', hideUpdateModal);
+
     $('#btn-theme').addEventListener('click', openTheme);
     $('#btn-theme-close').addEventListener('click', closeTheme);
-    document.querySelector('.modal-backdrop').addEventListener('click', closeTheme);
+    document.querySelector('#theme-modal .modal-backdrop').addEventListener('click', closeTheme);
+
+    $('#btn-bamba').addEventListener('click', () => {
+      const active = getBg().type === 'preset' && getBg().id === 'bamba';
+      if (active) {
+        setBackground({ type: 'preset', id: 'default' });
+        toast('מצב במבה כובה');
+      } else {
+        setBackground({ type: 'preset', id: 'bamba' });
+        toast('מצב במבה הופעל! 🥜');
+      }
+    });
 
     $('#custom-color').addEventListener('input', (ev) => {
       setBackground({ type: 'color', color: ev.target.value });
@@ -1180,6 +2257,24 @@
     $('#btn-admin-refresh').addEventListener('click', refreshAdminData);
     $('#btn-admin-clear').addEventListener('click', adminClearChat);
     $('#btn-admin-announce').addEventListener('click', adminAnnounce);
+    $('#btn-admin-update').addEventListener('click', adminUpdateAll);
+    $('#btn-admin-role-new').addEventListener('click', () => openRoleModal(null));
+
+    $('#btn-role-x').addEventListener('click', closeRoleModal);
+    $('#btn-role-cancel').addEventListener('click', closeRoleModal);
+    $('#btn-role-save').addEventListener('click', saveRoleModal);
+    document.querySelector('#role-modal .modal-backdrop').addEventListener('click', closeRoleModal);
+    $('#role-name').addEventListener('input', updateRolePreview);
+    $('#role-icon').addEventListener('input', updateRolePreview);
+    $('#role-color').addEventListener('input', () => {
+      state.roleEditColor = $('#role-color').value;
+      buildRoleColors();
+      updateRolePreview();
+    });
+
+    $('#btn-assign-x').addEventListener('click', closeAssignModal);
+    $('#btn-assign-done').addEventListener('click', closeAssignModal);
+    document.querySelector('#assign-modal .modal-backdrop').addEventListener('click', closeAssignModal);
 
     $('#btn-admin-dialog-x').addEventListener('click', () => closeAdminDialog(null));
     $('#admin-dialog-cancel').addEventListener('click', () => closeAdminDialog(null));
@@ -1192,10 +2287,22 @@
       }
     });
 
+    document.addEventListener('click', (ev) => {
+      const picker = $('#emoji-picker');
+      if (!picker.classList.contains('hidden') && !picker.contains(ev.target)) hideEmojiPicker();
+    });
+
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
+      if (!$('#emoji-picker').classList.contains('hidden')) return hideEmojiPicker();
       if (!$('#admin-dialog').classList.contains('hidden')) return closeAdminDialog(null);
       if (!$('#notice-modal').classList.contains('hidden')) return dismissNotice();
+      if (!$('#update-modal').classList.contains('hidden')) return hideUpdateModal();
+      if (!$('#role-modal').classList.contains('hidden')) return closeRoleModal();
+      if (!$('#assign-modal').classList.contains('hidden')) return closeAssignModal();
+      if (!$('#poll-modal').classList.contains('hidden')) return closePollNewModal();
+      if (!$('#polls-modal').classList.contains('hidden')) return closePollsModal();
+      if (!$('#profile-modal').classList.contains('hidden')) return closeProfile();
       if (!$('#admin-panel').classList.contains('hidden')) return closeAdminPanel();
       closeTheme();
     });
@@ -1205,6 +2312,7 @@
       scrollToBottom(false);
     });
     $('#messages').addEventListener('scroll', () => {
+      hideEmojiPicker();
       if (isNearBottom()) hideNewMsgBtn();
     });
   }

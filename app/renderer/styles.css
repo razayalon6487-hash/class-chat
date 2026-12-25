@@ -1599,3 +1599,1092 @@ button {
     max-width: 100%;
   }
 }
+
+/* ===== אווטארים ===== */
+
+.avatar.has-img {
+  color: transparent;
+}
+
+.avatar-xl {
+  width: 84px;
+  height: 84px;
+  font-size: 34px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.me-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 5px 7px;
+  border-radius: 11px;
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  transition: background 0.15s;
+}
+
+.me-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.me-btn .avatar {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.online-item.clickable {
+  cursor: pointer;
+}
+
+/* ===== בחירת תמונת פרופיל ===== */
+
+.register-extra {
+  text-align: right;
+}
+
+.avatar-pick {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.avatar-picker {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.avatar-picker .avatar {
+  border: 2px dashed rgba(255, 255, 255, 0.3);
+  transition: transform 0.15s, border-color 0.15s;
+}
+
+.avatar-picker:hover .avatar {
+  transform: scale(1.04);
+  border-color: rgba(124, 108, 255, 0.9);
+}
+
+.avatar-pick-badge {
+  position: absolute;
+  bottom: -2px;
+  left: -4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #1c2240;
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+}
+
+.avatar-pick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.avatar-pick-text strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.avatar-pick-text span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ===== כותרת צ'אט ===== */
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.polls-badge {
+  background: linear-gradient(135deg, #ff5c7a, #ff8a5c);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  min-width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 5px;
+  box-shadow: 0 0 10px rgba(255, 92, 122, 0.6);
+}
+
+/* ===== הקלטה קולית ===== */
+
+.mic-btn {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s, border-color 0.2s, opacity 0.2s;
+}
+
+.mic-btn:hover:not(:disabled) {
+  color: #fff;
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.mic-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.composer.recording textarea,
+.composer.recording #btn-mic,
+.composer.recording #btn-send {
+  display: none;
+}
+
+.rec-bar {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 4px;
+  min-width: 0;
+}
+
+.rec-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ef4444;
+  animation: pulse 1s infinite;
+  flex-shrink: 0;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.8);
+}
+
+.rec-time {
+  font-weight: 800;
+  font-size: 15px;
+  direction: ltr;
+  flex-shrink: 0;
+}
+
+.rec-hint {
+  flex: 1;
+  font-size: 13px;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rec-bar .ghost-btn {
+  padding: 10px 12px;
+  flex-shrink: 0;
+}
+
+.send-btn.rec-send {
+  background: linear-gradient(135deg, #10b981, #059669);
+  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.4);
+}
+
+.voice-bubble {
+  padding: 8px 10px 5px;
+}
+
+.voice-audio {
+  display: block;
+  width: 250px;
+  max-width: 100%;
+  height: 38px;
+}
+
+/* ===== תגובות ===== */
+
+.reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+  align-items: center;
+}
+
+.reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12.5px;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.reaction-pill:hover {
+  transform: scale(1.07);
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.reaction-pill.mine {
+  background: rgba(124, 108, 255, 0.3);
+  border-color: rgba(124, 108, 255, 0.7);
+  box-shadow: 0 0 10px rgba(124, 108, 255, 0.3);
+}
+
+.reaction-emoji {
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.reaction-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  direction: ltr;
+}
+
+.reaction-add {
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.msg:hover .reaction-add,
+.reactions:not(.empty) .reaction-add {
+  opacity: 1;
+}
+
+.reaction-add:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.emoji-picker {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 14px;
+  background: rgba(18, 22, 40, 0.98);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+.emoji-opt {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  cursor: pointer;
+  border-radius: 10px;
+  transition: background 0.12s, transform 0.12s;
+}
+
+.emoji-opt:hover {
+  background: rgba(255, 255, 255, 0.12);
+  transform: scale(1.18);
+}
+
+/* ===== רולים ===== */
+
+.role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--rc, #fff);
+  border: 1px solid var(--rc, #fff);
+  background: color-mix(in srgb, var(--rc, #fff) 14%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--rc, #fff) 60%, transparent),
+    inset 0 0 6px color-mix(in srgb, var(--rc, #fff) 25%, transparent);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--rc, #fff) 80%, transparent);
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.55;
+}
+
+.role-chip-lg {
+  font-size: 12.5px;
+  padding: 3px 11px;
+  gap: 5px;
+}
+
+.role-ico {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.role-chip-lg .role-ico {
+  font-size: 14px;
+}
+
+.role-more {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.msg-meta {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.adm-badge.admin {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+/* ===== פרופיל ===== */
+
+#profile-modal {
+  z-index: 62;
+}
+
+.profile-card {
+  width: min(430px, calc(100vw - 40px));
+}
+
+.profile-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 12px 0 14px;
+}
+
+.profile-head-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.profile-name {
+  font-size: 22px;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+  align-items: center;
+}
+
+.profile-status {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 7px;
+  font-weight: 600;
+}
+
+.profile-status.on {
+  color: #6ee7b7;
+}
+
+.profile-bio {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 54px;
+}
+
+.profile-bio.empty {
+  color: var(--faint);
+}
+
+.profile-meta {
+  color: var(--faint);
+  font-size: 12px;
+  margin-top: 10px;
+}
+
+.profile-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.profile-card textarea {
+  width: 100%;
+  resize: none;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.profile-card textarea:focus {
+  border-color: rgba(124, 108, 255, 0.8);
+  box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.22);
+}
+
+/* ===== עדכון גדול ===== */
+
+#update-modal {
+  z-index: 86;
+}
+
+.update-card {
+  text-align: center;
+  width: min(460px, calc(100vw - 40px));
+  background: radial-gradient(at 50% 0%, rgba(255, 170, 50, 0.28) 0, transparent 60%), rgba(18, 20, 42, 0.96);
+  border: 1px solid rgba(255, 200, 90, 0.5);
+  box-shadow: 0 0 70px rgba(255, 170, 40, 0.35), 0 24px 70px rgba(0, 0, 0, 0.55);
+  animation: updatePop 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+@keyframes updatePop {
+  from {
+    opacity: 0;
+    transform: scale(0.8) translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.update-emoji {
+  font-size: 54px;
+  line-height: 1;
+  animation: updateBounce 1.3s ease infinite;
+}
+
+@keyframes updateBounce {
+  50% {
+    transform: translateY(-8px) rotate(-6deg);
+  }
+}
+
+.update-title {
+  font-size: 27px;
+  font-weight: 900;
+  margin: 8px 0 14px;
+  background: linear-gradient(90deg, #ffd166, #ff8a00, #ff4d8d);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.update-text {
+  font-size: 16px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 18px;
+  text-align: right;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 14px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.update-btn {
+  border-color: rgba(255, 190, 80, 0.55);
+  background: linear-gradient(135deg, rgba(255, 179, 71, 0.35), rgba(255, 92, 51, 0.3));
+}
+
+.update-btn:hover {
+  background: linear-gradient(135deg, rgba(255, 179, 71, 0.55), rgba(255, 92, 51, 0.5));
+  border-color: rgba(255, 200, 90, 0.8);
+}
+
+/* ===== סקרים ===== */
+
+#polls-modal {
+  z-index: 60;
+}
+
+.polls-card {
+  width: min(560px, calc(100vw - 40px));
+}
+
+.polls-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 2px 0 12px;
+}
+
+.polls-toolbar {
+  margin-bottom: 12px;
+}
+
+.polls-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.poll-card {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.045);
+  border-radius: 16px;
+  padding: 14px;
+}
+
+.poll-card.closed {
+  opacity: 0.88;
+}
+
+.poll-question {
+  font-weight: 800;
+  font-size: 15.5px;
+  line-height: 1.4;
+}
+
+.poll-meta {
+  font-size: 11.5px;
+  color: var(--faint);
+  margin-top: 3px;
+}
+
+.poll-opt {
+  position: relative;
+  display: block;
+  width: 100%;
+  text-align: right;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  border-radius: 11px;
+  padding: 9px 12px;
+  cursor: pointer;
+  overflow: hidden;
+  font-size: 14px;
+  transition: border-color 0.15s;
+}
+
+.poll-opt:not(.is-closed):hover {
+  border-color: rgba(124, 108, 255, 0.65);
+}
+
+.poll-opt.is-closed {
+  cursor: default;
+}
+
+.poll-opt.mine {
+  border-color: rgba(52, 211, 153, 0.65);
+}
+
+.poll-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: linear-gradient(90deg, rgba(79, 140, 255, 0.25), rgba(124, 108, 255, 0.45));
+  transition: width 0.3s ease;
+  border-radius: 10px 0 0 10px;
+}
+
+.poll-opt.mine .poll-bar {
+  background: linear-gradient(90deg, rgba(79, 140, 255, 0.35), rgba(52, 211, 153, 0.55));
+}
+
+.poll-opt-row {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+}
+
+.poll-opt-text {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.poll-opt-count {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  direction: ltr;
+  font-weight: 700;
+}
+
+.poll-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.poll-total {
+  font-size: 12px;
+  color: var(--muted);
+  flex: 1;
+}
+
+.poll-mini {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.poll-mini:hover {
+  background: rgba(124, 108, 255, 0.22);
+}
+
+.poll-mini.danger {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+.poll-mini.danger:hover {
+  background: rgba(248, 113, 113, 0.22);
+}
+
+#poll-modal {
+  z-index: 61;
+}
+
+.poll-new-card {
+  width: min(480px, calc(100vw - 40px));
+}
+
+.poll-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.poll-opt-edit {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.poll-opt-edit input {
+  flex: 1;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 14.5px;
+  outline: none;
+}
+
+.poll-opt-edit input:focus {
+  border-color: rgba(124, 108, 255, 0.8);
+  box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.22);
+}
+
+.poll-opt-rm {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.poll-opt-rm:hover {
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.16);
+}
+
+.poll-add-opt {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.poll-add-opt:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ===== רולים בפאנל ===== */
+
+.admin-roles-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.adm-role {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+}
+
+.adm-role-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.adm-role-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#role-modal,
+#assign-modal {
+  z-index: 92;
+}
+
+.role-card,
+.assign-card {
+  width: min(440px, calc(100vw - 40px));
+}
+
+.role-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 14px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px dashed var(--border);
+}
+
+.role-preview-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.role-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.role-color-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--rc, #fff);
+  box-shadow: 0 0 10px var(--rc, #fff), 0 0 2px var(--rc, #fff);
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+
+.role-color-dot:hover {
+  transform: scale(1.12);
+}
+
+.role-color-dot.active {
+  border-color: #fff;
+  transform: scale(1.15);
+}
+
+#role-color {
+  width: 100%;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  padding: 3px;
+}
+
+.assign-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.assign-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.assign-pill:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.assign-pill.on {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.1);
+}
+
+.assign-state {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.assign-pill.on .assign-state {
+  color: #6ee7b7;
+}
+
+/* ===== מצב במבה ===== */
+
+#bamba-fx {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+}
+
+#bamba-fx.on {
+  display: block;
+}
+
+.bamba-piece {
+  position: absolute;
+  top: 0;
+  border-radius: 48% 52% 45% 55% / 55% 48% 52% 45%;
+  background: radial-gradient(circle at 35% 30%, #fff6cf 0%, #ffd166 35%, #f59e0b 72%, #b45309 100%);
+  box-shadow: inset -2px -3px 6px rgba(120, 50, 0, 0.35), 0 4px 12px rgba(120, 50, 0, 0.25);
+  animation-name: bambaFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@keyframes bambaFall {
+  0% {
+    transform: translate3d(0, -16vh, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(var(--drift, 0px), 112vh, 0) rotate(var(--spin, 360deg));
+  }
+}
+
+.bamba-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 190, 80, 0.55);
+  background: linear-gradient(135deg, #ffb347, #ff8a00 55%, #e05800);
+  color: #3b1a00;
+  cursor: pointer;
+  text-align: right;
+  box-shadow: 0 8px 22px rgba(255, 138, 0, 0.35);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.bamba-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgba(255, 138, 0, 0.5);
+}
+
+.bamba-card.active {
+  outline: 3px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
+}
+
+.bamba-card-emoji {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.bamba-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.bamba-card-text strong {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.bamba-card-text span {
+  font-size: 12px;
+  opacity: 0.85;
+}
+
+.bamba-card-cta {
+  font-size: 12px;
+  font-weight: 800;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  padding: 5px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* ===== מסך התחברות קומפקטי (כדי שהטופס ייכנס בלי גלילה) ===== */
+
+.auth-card {
+  padding: 22px 28px 18px;
+}
+
+.auth-card .logo-badge {
+  width: 50px;
+  height: 50px;
+  margin-bottom: 8px;
+  border-radius: 15px;
+}
+
+.auth-card .logo-badge svg {
+  width: 24px;
+  height: 24px;
+}
+
+.auth-card h1 {
+  font-size: 23px;
+}
+
+.auth-card .subtitle {
+  margin: 3px 0 12px;
+  font-size: 13px;
+}
+
+.auth-card .tabs {
+  margin-bottom: 14px;
+}
+
+.auth-card .field {
+  margin-bottom: 9px;
+}
+
+.auth-card .field span {
+  margin-bottom: 5px;
+  font-size: 12.5px;
+}
+
+.auth-card .field input {
+  padding: 10px 13px;
+  font-size: 14.5px;
+}
+
+.auth-card .primary-btn {
+  padding: 11px;
+}
+
+.auth-card .register-extra .avatar-pick {
+  margin-bottom: 8px;
+  gap: 12px;
+}
+
+.auth-card .register-extra .avatar-xl {
+  width: 62px;
+  height: 62px;
+  font-size: 26px;
+}
+
+.auth-card .register-extra .avatar-pick-badge {
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+}
+
+.auth-card .server-box {
+  margin-top: 12px;
+  padding-top: 10px;
+}
+
+/* ===== הרשמה: שורת אווטאר + ביו באותה שורה ===== */
+
+#auth-screen {
+  padding: 14px 24px;
+}
+
+#register-extra {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+#register-extra .avatar-pick {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+  gap: 9px;
+}
+
+#register-extra .avatar-pick-text strong {
+  font-size: 12.5px;
+}
+
+#register-extra .avatar-pick-text span {
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+#register-extra > .field {
+  flex: 1.05;
+  min-width: 0;
+  margin-bottom: 0;
+}

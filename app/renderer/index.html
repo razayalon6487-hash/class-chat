@@ -2,13 +2,14 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src http: https: ws: wss:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src http: https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src http: https: ws: wss:">
   <title>הצ'אט של השכבה</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="bg-layer"></div>
   <div id="bg-overlay"></div>
+  <div id="bamba-fx" aria-hidden="true"></div>
 
   <!-- ===== מסך התחברות / הרשמה ===== -->
   <section id="auth-screen" class="screen">
@@ -39,6 +40,23 @@
           <span>אימות סיסמה</span>
           <input id="auth-confirm" type="password" maxlength="128" placeholder="הקלד שוב את הסיסמה" autocomplete="new-password">
         </label>
+
+        <div id="register-extra" class="register-extra hidden">
+          <div class="avatar-pick">
+            <button type="button" id="btn-avatar-pick" class="avatar-picker" title="בחר תמונת פרופיל" aria-label="בחר תמונת פרופיל">
+              <span id="avatar-preview" class="avatar avatar-xl">+</span>
+              <span class="avatar-pick-badge">📷</span>
+            </button>
+            <div class="avatar-pick-text">
+              <strong>תמונת פרופיל (חובה)</strong>
+              <span>לחצו על העיגול ובחרו תמונה</span>
+            </div>
+          </div>
+          <label class="field">
+            <span>ספרו עליכם (לא חובה)</span>
+            <input id="auth-bio" type="text" maxlength="200" placeholder="כמה מילים עליכם..." autocomplete="off">
+          </label>
+        </div>
 
         <div id="auth-error" class="form-error hidden"></div>
         <button id="auth-submit" type="submit" class="primary-btn">התחבר</button>
@@ -78,10 +96,10 @@
         <div id="online-list" class="online-list"></div>
 
         <div class="sidebar-foot">
-          <div class="me">
+          <button id="me-btn" class="me me-btn" type="button" title="הפרופיל שלי" aria-label="הפרופיל שלי">
             <span id="me-avatar" class="avatar"></span>
             <span id="me-name" class="me-name"></span>
-          </div>
+          </button>
           <button id="btn-logout" class="icon-btn" title="יציאה מהחשבון" aria-label="יציאה מהחשבון">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -98,15 +116,21 @@
             <div class="chat-title">צ'אט כללי</div>
             <div id="conn-status" class="conn-status connecting"><span class="status-dot"></span><span id="conn-text">מתחבר...</span></div>
           </div>
-          <button id="btn-theme" class="pill-btn" type="button">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.9 2.2-2 0-.6-.2-1-.5-1.5-.3-.5-.5-.9-.5-1.5 0-1 .8-2 2-2h2.3c2.8 0 4.5-2.3 4.5-5C22 5.7 17.5 3 12 3z"/>
-              <circle cx="7.5" cy="11" r="1.1" fill="currentColor"/>
-              <circle cx="11.5" cy="7.5" r="1.1" fill="currentColor"/>
-              <circle cx="16" cy="10.5" r="1.1" fill="currentColor"/>
-            </svg>
-            עיצוב
-          </button>
+          <div class="header-actions">
+            <button id="btn-polls" class="pill-btn" type="button">
+              📊 סקרים
+              <span id="polls-badge" class="polls-badge hidden">0</span>
+            </button>
+            <button id="btn-theme" class="pill-btn" type="button">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3a9 9 0 1 0 0 18c1.4 0 2.2-.9 2.2-2 0-.6-.2-1-.5-1.5-.3-.5-.5-.9-.5-1.5 0-1 .8-2 2-2h2.3c2.8 0 4.5-2.3 4.5-5C22 5.7 17.5 3 12 3z"/>
+                <circle cx="7.5" cy="11" r="1.1" fill="currentColor"/>
+                <circle cx="11.5" cy="7.5" r="1.1" fill="currentColor"/>
+                <circle cx="16" cy="10.5" r="1.1" fill="currentColor"/>
+              </svg>
+              עיצוב
+            </button>
+          </div>
         </header>
 
         <div class="messages-wrap">
@@ -116,11 +140,30 @@
 
         <form id="msg-form" class="composer" autocomplete="off">
           <textarea id="msg-input" dir="auto" rows="1" maxlength="2000" placeholder="כתוב הודעה... (Enter לשליחה)"></textarea>
+          <button id="btn-mic" type="button" class="mic-btn" title="הקלטה קולית" aria-label="הקלטת הודעה קולית">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="2" width="6" height="12" rx="3"/>
+              <path d="M5 10a7 7 0 0 0 14 0"/>
+              <path d="M12 17v4"/>
+              <path d="M8 21h8"/>
+            </svg>
+          </button>
           <button id="btn-send" type="submit" class="send-btn" title="שלח" aria-label="שלח">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M2 21l21-9L2 3v7l15 2-15 2v7z"/>
             </svg>
           </button>
+          <div id="rec-bar" class="rec-bar hidden">
+            <span class="rec-dot"></span>
+            <span id="rec-time" class="rec-time">0:00</span>
+            <span class="rec-hint">מקליט... לחצו על הכפתור הירוק לשליחה</span>
+            <button id="btn-rec-cancel" type="button" class="ghost-btn">ביטול</button>
+            <button id="btn-rec-send" type="button" class="send-btn rec-send" title="שלח הקלטה" aria-label="שלח הקלטה">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M2 21l21-9L2 3v7l15 2-15 2v7z"/>
+              </svg>
+            </button>
+          </div>
         </form>
       </main>
     </div>
@@ -137,6 +180,15 @@
 
       <div class="section-title">צבע או גרדיאנט לרקע</div>
       <div id="swatches" class="swatches"></div>
+
+      <button id="btn-bamba" type="button" class="bamba-card">
+        <span class="bamba-card-emoji">🥜</span>
+        <span class="bamba-card-text">
+          <strong>מצב במבה</strong>
+          <span>רקע במבה כתומה ובמבות שנופלות מלמעלה</span>
+        </span>
+        <span class="bamba-card-cta">הפעל</span>
+      </button>
 
       <div class="custom-color">
         <label for="custom-color">צבע מותאם אישית</label>
@@ -193,6 +245,156 @@
     </div>
   </div>
 
+  <!-- ===== עדכון גדול ===== -->
+  <div id="update-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass update-card">
+      <div class="update-emoji">🚀</div>
+      <h2 class="update-title">עדכון גדול יצא!</h2>
+      <p id="update-text" class="update-text"></p>
+      <button id="btn-update-ok" type="button" class="primary-btn">מגניב, ראיתי!</button>
+    </div>
+  </div>
+
+  <!-- ===== פרופיל ===== -->
+  <div id="profile-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass profile-card">
+      <div class="modal-head">
+        <h2>פרופיל</h2>
+        <button id="btn-profile-close" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+
+      <div id="profile-view">
+        <div class="profile-top">
+          <div id="profile-avatar" class="avatar avatar-xl"></div>
+          <div class="profile-head-info">
+            <div id="profile-name" class="profile-name"></div>
+            <div id="profile-badges" class="profile-badges"></div>
+            <div id="profile-status" class="profile-status"></div>
+          </div>
+        </div>
+        <div id="profile-bio" class="profile-bio"></div>
+        <div id="profile-meta" class="profile-meta"></div>
+        <div class="profile-actions">
+          <button id="btn-profile-edit" type="button" class="pill-btn hidden">ערוך פרופיל</button>
+        </div>
+      </div>
+
+      <div id="profile-edit" class="hidden">
+        <div class="avatar-pick">
+          <button type="button" id="btn-profile-avatar-pick" class="avatar-picker" title="החלף תמונת פרופיל" aria-label="החלף תמונת פרופיל">
+            <span id="profile-avatar-edit" class="avatar avatar-xl"></span>
+            <span class="avatar-pick-badge">📷</span>
+          </button>
+          <div class="avatar-pick-text">
+            <strong>תמונת פרופיל</strong>
+            <span>לחצו להחלפת התמונה</span>
+          </div>
+        </div>
+        <label class="field">
+          <span>ספרו עליכם (ציבורי)</span>
+          <textarea id="profile-bio-input" rows="3" maxlength="200" placeholder="כמה מילים עליכם..."></textarea>
+        </label>
+        <div class="dialog-actions">
+          <button id="btn-profile-cancel" type="button" class="ghost-btn">ביטול</button>
+          <button id="btn-profile-save" type="button" class="primary-btn">שמור פרופיל</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== סקרים ===== -->
+  <div id="polls-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass polls-card">
+      <div class="modal-head">
+        <h2>סקרים בכיתה 📊</h2>
+        <button id="btn-polls-close" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p class="polls-sub">מה דעת השכבה? הצביעו ותראו תוצאות בזמן אמת.</p>
+      <div class="polls-toolbar">
+        <button id="btn-poll-new" type="button" class="pill-btn">+ סקר חדש</button>
+      </div>
+      <div id="polls-list" class="polls-list"></div>
+    </div>
+  </div>
+
+  <!-- ===== סקר חדש ===== -->
+  <div id="poll-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass dialog-card poll-new-card">
+      <div class="modal-head">
+        <h2>סקר חדש</h2>
+        <button id="btn-poll-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <label class="field">
+        <span>השאלה</span>
+        <input id="poll-question" type="text" maxlength="140" placeholder="למשל: לאן יוצאים לטיול?">
+      </label>
+      <div class="field">
+        <span>אפשרויות (2 עד 6)</span>
+        <div id="poll-options" class="poll-options"></div>
+        <button id="btn-poll-add-opt" type="button" class="ghost-btn poll-add-opt">+ הוסף אפשרות</button>
+      </div>
+      <div class="dialog-actions">
+        <button id="btn-poll-cancel" type="button" class="ghost-btn">ביטול</button>
+        <button id="btn-poll-create" type="button" class="primary-btn">פרסם סקר</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== בחירת אימוג'י לתגובה ===== -->
+  <div id="emoji-picker" class="emoji-picker hidden"></div>
+
+  <!-- ===== רולים ===== -->
+  <div id="role-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass dialog-card role-card">
+      <div class="modal-head">
+        <h2 id="role-modal-title">רול חדש</h2>
+        <button id="btn-role-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <div class="role-preview-row">
+        <span class="role-preview-label">תצוגה מקדימה:</span>
+        <span id="role-preview" class="role-chip role-chip-lg"></span>
+      </div>
+      <label class="field">
+        <span>שם הרול</span>
+        <input id="role-name" type="text" maxlength="16" placeholder="למשל: מלך הכיתה" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>אייקון (אימוג'י)</span>
+        <input id="role-icon" type="text" maxlength="4" placeholder="😎" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="field">
+        <span>צבע זוהר</span>
+        <div id="role-colors" class="role-colors"></div>
+        <input id="role-color" type="color" value="#00e5ff">
+      </div>
+      <div class="dialog-actions">
+        <button id="btn-role-cancel" type="button" class="ghost-btn">ביטול</button>
+        <button id="btn-role-save" type="button" class="primary-btn">שמור רול</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== שיוך רולים למשתמש ===== -->
+  <div id="assign-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass dialog-card assign-card">
+      <div class="modal-head">
+        <h2 id="assign-title">רולים</h2>
+        <button id="btn-assign-x" class="icon-btn" type="button" aria-label="סגור">✕</button>
+      </div>
+      <p class="dialog-hint">לחצו על רול כדי להוסיף או להסיר אותו מהמשתמש.</p>
+      <div id="assign-list" class="assign-list"></div>
+      <div class="dialog-actions">
+        <button id="btn-assign-done" type="button" class="primary-btn">סיום</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ===== פאנל המנהלים ===== -->
   <div id="admin-panel" class="admin-panel hidden">
     <div class="admin-shell glass">
@@ -214,6 +416,7 @@
 
       <nav class="admin-tabs">
         <button type="button" class="admin-tab active" data-tab="users">משתמשים</button>
+        <button type="button" class="admin-tab" data-tab="roles">תפקידים</button>
         <button type="button" class="admin-tab" data-tab="messages">הודעות</button>
         <button type="button" class="admin-tab" data-tab="general">כללי</button>
       </nav>
@@ -225,6 +428,14 @@
             <button id="btn-admin-refresh" type="button" class="ghost-btn">רענן</button>
           </div>
           <div id="admin-users-list" class="admin-users-list"></div>
+        </section>
+
+        <section id="admin-sec-roles" class="admin-section hidden">
+          <div class="admin-toolbar">
+            <span id="admin-roles-summary" class="admin-summary"></span>
+            <button id="btn-admin-role-new" type="button" class="pill-btn">+ צור רול חדש</button>
+          </div>
+          <div id="admin-roles-list" class="admin-roles-list"></div>
         </section>
 
         <section id="admin-sec-messages" class="admin-section hidden">
@@ -253,6 +464,9 @@
 
           <div class="admin-section-title">פעולות מהירות</div>
           <div class="admin-actions-row">
+            <button id="btn-admin-update" type="button" class="pill-btn update-btn">
+              🚀 עדכון גדול לכולם
+            </button>
             <button id="btn-admin-announce" type="button" class="pill-btn">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/>
@@ -264,8 +478,9 @@
           </div>
 
           <div class="admin-info">
-            <p><strong>איך נכנסים לפאנל?</strong> פשוט כותבים <code dir="ltr">Panel</code> בצ'אט ולוחצים Enter - ההודעה לא נשלחת לאף אחד והפאנל נפתח מיד.</p>
-            <p><strong>מה אפשר לעשות כאן?</strong> לחסום חשבונות, לנעול אותם עם הודעה משלך, לשנות שמות, לשלוח הודעות על המסך של משתמש מסוים או של כולם, למחוק הודעות מהצ'אט ולמחוק חשבונות.</p>
+            <p><strong>איך נכנסים לפאנל?</strong> רק מנהלים יכולים לפתוח את הפאנל: כותבים <code dir="ltr">Panel</code> בצ'אט ולוחצים Enter - ההודעה לא נשלחת לאף אחד והפאנל נפתח מיד.</p>
+            <p><strong>איך מוסיפים מנהלים?</strong> בלשונית "משתמשים" לוחצים על "עשה מנהל" ליד המשתמש הרצוי. "הסר ניהול" מבטל את ההרשאה. אי אפשר לשנות את ההרשאה של עצמך.</p>
+            <p><strong>מה אפשר לעשות כאן?</strong> לחסום חשבונות, לנעול אותם עם הודעה משלך, לשנות שמות, לשלוח הודעות על המסך של משתמש מסוים או של כולם, לשלוח עדכון גדול לכל המחוברים, ליצור רולים זוהרים עם אייקונים ולשייך אותם למשתמשים, למחוק הודעות מהצ'אט ולמחוק חשבונות.</p>
           </div>
         </section>
       </div>
