@@ -9,7 +9,8 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
-const SERVER_VERSION = '1.1.2';
+const SERVER_VERSION = '1.1.3';
+const OWNER_NAME = 'justraz';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const VOICE_DIR = path.join(DATA_DIR, 'voice');
@@ -207,6 +208,14 @@ function verifyPassword(password, salt, expectedHex) {
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
+function isOwnerRow(row) {
+  return !!row && String(row.name || '').trim().toLowerCase() === OWNER_NAME;
+}
+
+function isAdminRow(row) {
+  return !!row && (!!row.is_admin || isOwnerRow(row));
+}
+
 function publicUser(row) {
   return {
     id: Number(row.id),
@@ -214,7 +223,7 @@ function publicUser(row) {
     color: row.color,
     avatar: row.avatar || '',
     bio: row.bio || '',
-    isAdmin: !!row.is_admin,
+    isAdmin: isAdminRow(row),
   };
 }
 
@@ -577,7 +586,7 @@ function adminUsers() {
     banned: !!r.banned,
     locked: !!r.locked,
     lockMsg: r.lock_msg || '',
-    isAdmin: !!r.is_admin,
+    isAdmin: isAdminRow(r),
     createdAt: Number(r.created_at),
     roles: userRoles[String(r.id)] || [],
   }));
@@ -599,7 +608,7 @@ function handleAdmin(client, msg) {
   if (!me) return reply(false, { error: 'החשבון לא נמצא' });
   if (me.banned) return reply(false, { error: 'החשבון חסום' });
   if (me.locked) return reply(false, { error: 'החשבון נעול' });
-  if (!me.is_admin) return reply(false, { error: 'אין לך הרשאת מנהל' });
+  if (!isAdminRow(me)) return reply(false, { error: 'אין לך הרשאת מנהל' });
 
   const action = msg.action;
   const now = Date.now();
@@ -702,9 +711,16 @@ function handleAdmin(client, msg) {
 
   if (action === 'set_admin') {
     const admin = !!msg.admin;
+    if (!admin && isOwnerRow(target)) {
+      return reply(false, { error: 'אי אפשר להסיר הרשאת מנהל מ-JustRaz' });
+    }
     q.setAdmin.run(admin ? 1 : 0, targetId);
     broadcast({ type: 'user_updated', user: userCard(q.userById.get(targetId)) });
     return reply(true);
+  }
+
+  if (isOwnerRow(target)) {
+    return reply(false, { error: 'אי אפשר לשנות או לחסום את החשבון של JustRaz' });
   }
 
   if (action === 'rename') {
@@ -826,7 +842,7 @@ function handleSendText(client, msg) {
   if (text.length > 2000) return actionError(client, 'ההודעה ארוכה מדי (עד 2000 תווים)');
 
   if (text.toLowerCase() === 'panel') {
-    sendWs(client.ws, { type: fresh.is_admin ? 'admin_open' : 'admin_denied' });
+    sendWs(client.ws, { type: isAdminRow(fresh) ? 'admin_open' : 'admin_denied' });
     return;
   }
 
@@ -947,7 +963,7 @@ function handlePollAdminAction(client, msg, action) {
   const pollId = Number(msg.pollId);
   const poll = Number.isInteger(pollId) ? q.pollById.get(pollId) : null;
   if (!poll) return actionError(client, 'הסקר לא נמצא');
-  if (Number(poll.created_by) !== fresh.id && !fresh.is_admin) {
+  if (Number(poll.created_by) !== fresh.id && !isAdminRow(fresh)) {
     return actionError(client, 'רק מי שיצר את הסקר או מנהל יכול לעשות את זה');
   }
   if (action === 'poll_close') {
