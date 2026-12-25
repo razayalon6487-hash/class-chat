@@ -2,7 +2,7 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; media-src http: https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src http: https: ws: wss:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http: https: blob:; media-src http: https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src http: https: ws: wss:">
   <title>הצ'אט של השכבה</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -150,6 +150,26 @@
         </div>
 
         <form id="msg-form" class="composer" autocomplete="off">
+          <div class="more-wrap">
+            <button id="btn-more" type="button" class="mic-btn more-btn" title="עוד פעולות" aria-label="עוד פעולות">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="2"/>
+                <circle cx="12" cy="12" r="2"/>
+                <circle cx="12" cy="19" r="2"/>
+              </svg>
+            </button>
+            <div id="more-menu" class="more-menu hidden" role="menu">
+              <button id="btn-menu-poll" type="button" class="more-item" role="menuitem">
+                <span class="more-ico">📊</span><span>סקר חדש בצ'אט</span>
+              </button>
+              <button id="btn-menu-image" type="button" class="more-item" role="menuitem">
+                <span class="more-ico">🖼️</span><span>העלאת תמונה</span>
+              </button>
+              <button id="btn-menu-file" type="button" class="more-item" role="menuitem">
+                <span class="more-ico">📎</span><span>העלאת קובץ</span>
+              </button>
+            </div>
+          </div>
           <textarea id="msg-input" dir="auto" rows="1" maxlength="2000" placeholder="כתוב הודעה... (Enter לשליחה)"></textarea>
           <button id="btn-mic" type="button" class="mic-btn" title="הקלטה קולית" aria-label="הקלטת הודעה קולית">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -196,7 +216,7 @@
         <span class="bamba-card-emoji">🥜</span>
         <span class="bamba-card-text">
           <strong>מצב במבה</strong>
-          <span>רקע במבה כתומה ובמבות שנופלות מלמעלה</span>
+          <span>במבות שנופלות מלמעלה למטה על כל המסך</span>
         </span>
         <span class="bamba-card-cta">הפעל</span>
       </button>
@@ -520,7 +540,25 @@
     </div>
   </div>
 
+  <!-- ===== עדכון חדש שהגיע ===== -->
+  <div id="newver-modal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card glass update-card">
+      <div class="update-emoji">🎉</div>
+      <h2 class="update-title">הגיע עדכון חדש!</h2>
+      <p id="newver-text" class="update-text"></p>
+      <button id="btn-newver-ok" type="button" class="primary-btn">התחבר מחדש</button>
+    </div>
+  </div>
+
+  <!-- ===== תצוגת תמונה מוגדלת ===== -->
+  <div id="img-modal" class="img-modal hidden">
+    <img id="img-modal-img" alt="">
+  </div>
+
   <input type="file" id="file-input" accept="image/*" hidden>
+  <input type="file" id="chat-image-input" accept="image/*" hidden>
+  <input type="file" id="chat-file-input" hidden>
   <div id="toast" class="toast hidden"></div>
   <script src="app.js"></script>
 </body>

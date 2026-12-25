@@ -9,12 +9,14 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
-const SERVER_VERSION = '1.1.3';
+const SERVER_VERSION = '1.2.0';
 const OWNER_NAME = 'justraz';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const VOICE_DIR = path.join(DATA_DIR, 'voice');
 fs.mkdirSync(VOICE_DIR, { recursive: true });
+const FILES_DIR = path.join(DATA_DIR, 'files');
+fs.mkdirSync(FILES_DIR, { recursive: true });
 
 const db = new DatabaseSync(path.join(DATA_DIR, 'chat.db'));
 db.exec(`
@@ -109,6 +111,10 @@ if (Number(db.prepare('SELECT COUNT(*) AS n FROM users').get().n) > 0 &&
 ensureColumn('messages', 'kind', "TEXT NOT NULL DEFAULT 'text'");
 ensureColumn('messages', 'audio', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('messages', 'duration', 'REAL NOT NULL DEFAULT 0');
+ensureColumn('messages', 'file', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('messages', 'file_name', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('messages', 'file_size', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('messages', 'mime', "TEXT NOT NULL DEFAULT ''");
 
 const COLORS = [
   '#f472b6', '#fb923c', '#facc15', '#4ade80', '#34d399',
@@ -117,6 +123,9 @@ const COLORS = [
 const REACTION_EMOJIS = ['❤️', '😂', '👍', '🔥', '😮', '😢', '🎉'];
 const VOICE_EXT = { 'audio/webm': 'webm', 'audio/mp4': 'mp4', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3' };
 const VOICE_CT = { webm: 'audio/webm', mp4: 'audio/mp4', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
+const IMAGE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+const IMAGE_CT = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+const MAX_UPLOAD = 4 * 1024 * 1024;
 const MAX_ROLES = 24;
 
 const q = {
@@ -130,10 +139,10 @@ const q = {
   deleteToken: db.prepare('DELETE FROM tokens WHERE token = ?'),
   deleteUserTokens: db.prepare('DELETE FROM tokens WHERE user_id = ?'),
   insertMessage: db.prepare(
-    'INSERT INTO messages (user_id, name, color, text, ts, kind, audio, duration) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO messages (user_id, name, color, text, ts, kind, audio, duration, file, file_name, file_size, mime) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   ),
   history: db.prepare(
-    'SELECT id, user_id AS userId, name, color, text, ts, kind, audio, duration FROM messages ORDER BY id DESC LIMIT ?'
+    'SELECT id, user_id AS userId, name, color, text, ts, kind, audio, duration, file, file_name, file_size, mime FROM messages ORDER BY id DESC LIMIT ?'
   ),
   messageRow: db.prepare('SELECT * FROM messages WHERE id = ?'),
   messageExists: db.prepare('SELECT id FROM messages WHERE id = ?'),
@@ -169,6 +178,9 @@ const q = {
   // voice
   userVoiceFiles: db.prepare("SELECT audio FROM messages WHERE user_id = ? AND kind = 'voice' AND audio != ''"),
   allVoiceFiles: db.prepare("SELECT audio FROM messages WHERE kind = 'voice' AND audio != ''"),
+  // uploaded images / files
+  userDataFiles: db.prepare("SELECT file FROM messages WHERE user_id = ? AND kind IN ('image', 'file') AND file != ''"),
+  allDataFiles: db.prepare("SELECT file FROM messages WHERE kind IN ('image', 'file') AND file != ''"),
   // polls
   insertPoll: db.prepare('INSERT INTO polls (question, options, created_by, creator_name, created_at) VALUES (?, ?, ?, ?, ?)'),
   listPolls: db.prepare('SELECT * FROM polls ORDER BY id DESC'),
@@ -293,6 +305,15 @@ function removeVoiceFiles(names) {
   }
 }
 
+function removeDataFiles(names) {
+  for (const n of names) {
+    if (typeof n !== 'string' || !n) continue;
+    try {
+      fs.unlinkSync(path.join(FILES_DIR, path.basename(n)));
+    } catch {}
+  }
+}
+
 async function handleRegister(req, res) {
   const body = await readBody(req);
   const name = normalizeName(body.name);
@@ -394,6 +415,27 @@ const server = http.createServer(async (req, res) => {
       fs.createReadStream(file).pipe(res);
       return;
     }
+    const fileMatch = req.method === 'GET' && /^\/file\/([a-f0-9]{16,32}\.(?:png|jpg|webp|gif|bin))$/.exec(url.pathname);
+    if (fileMatch) {
+      const file = path.join(FILES_DIR, fileMatch[1]);
+      let st = null;
+      try {
+        st = fs.statSync(file);
+      } catch {}
+      if (!st || !st.isFile()) return sendJson(res, 404, { error: 'not found' });
+      const ext = fileMatch[1].split('.').pop();
+      const ct = IMAGE_CT[ext] || 'application/octet-stream';
+      res.writeHead(200, {
+        'Content-Type': ct,
+        'Content-Length': st.size,
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': IMAGE_CT[ext] ? 'inline' : 'attachment',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      });
+      fs.createReadStream(file).pipe(res);
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/api/register') return await handleRegister(req, res);
     if (req.method === 'POST' && url.pathname === '/api/login') return await handleLogin(req, res);
     if (req.method === 'POST' && url.pathname === '/api/logout') return await handleLogout(req, res);
@@ -490,6 +532,10 @@ function decorateMessage(row, reactionsMap) {
     kind: row.kind || 'text',
     audio: row.audio || '',
     duration: Number(row.duration || 0),
+    file: row.file || '',
+    fileName: row.file_name || '',
+    fileSize: Number(row.file_size || 0),
+    mime: row.mime || '',
     reactions: reactionsMap ? reactionsMap.get(id) || [] : reactionsForMessage(id),
   };
 }
@@ -631,9 +677,11 @@ function handleAdmin(client, msg) {
       return reply(true);
     }
     const files = q.allVoiceFiles.all().map((r) => r.audio);
+    const dataFiles = q.allDataFiles.all().map((r) => r.file);
     q.clearReactions.run();
     q.clearMessages.run();
     removeVoiceFiles(files);
+    removeDataFiles(dataFiles);
     broadcast({ type: 'messages_cleared' });
     return reply(true);
   }
@@ -645,6 +693,7 @@ function handleAdmin(client, msg) {
     q.deleteMessageReactions.run(id);
     q.deleteMessage.run(id);
     if (row.kind === 'voice' && row.audio) removeVoiceFiles([row.audio]);
+    if ((row.kind === 'image' || row.kind === 'file') && row.file) removeDataFiles([row.file]);
     broadcast({ type: 'message_deleted', id });
     return reply(true);
   }
@@ -776,6 +825,7 @@ function handleAdmin(client, msg) {
   if (action === 'delete_user') {
     const ids = q.userMessageIds.all(targetId).map((r) => Number(r.id));
     const files = q.userVoiceFiles.all(targetId).map((r) => r.audio);
+    const dataFiles = q.userDataFiles.all(targetId).map((r) => r.file);
     q.deleteReactionsOnUserMessages.run(targetId);
     q.deleteReactionsByUser.run(targetId);
     q.deleteUserMessages.run(targetId);
@@ -785,6 +835,7 @@ function handleAdmin(client, msg) {
     q.deleteUserVotes.run(targetId);
     q.deleteUser.run(targetId);
     removeVoiceFiles(files);
+    removeDataFiles(dataFiles);
     closeUserSockets(targetId, 4001, 'deleted');
     if (ids.length) broadcast({ type: 'messages_deleted', ids });
     broadcast({ type: 'user_deleted', userId: targetId });
@@ -849,7 +900,7 @@ function handleSendText(client, msg) {
   if (!passFlood(client)) return;
 
   const now = Date.now();
-  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, text, now, 'text', '', 0);
+  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, text, now, 'text', '', 0, '', '', 0, '');
   broadcast({
     type: 'message',
     message: {
@@ -862,6 +913,10 @@ function handleSendText(client, msg) {
       kind: 'text',
       audio: '',
       duration: 0,
+      file: '',
+      fileName: '',
+      fileSize: 0,
+      mime: '',
       reactions: [],
     },
   });
@@ -893,7 +948,7 @@ function handleSendVoice(client, msg) {
   }
 
   const now = Date.now();
-  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, '', now, 'voice', fileName, duration);
+  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, '', now, 'voice', fileName, duration, '', '', 0, '');
   broadcast({
     type: 'message',
     message: {
@@ -906,6 +961,68 @@ function handleSendVoice(client, msg) {
       kind: 'voice',
       audio: fileName,
       duration,
+      file: '',
+      fileName: '',
+      fileSize: 0,
+      mime: '',
+      reactions: [],
+    },
+  });
+}
+
+function handleSendFile(client, msg) {
+  const fresh = requireActive(client);
+  if (!fresh) return;
+
+  const kind = msg.kind === 'image' ? 'image' : msg.kind === 'file' ? 'file' : '';
+  if (!kind) return actionError(client, 'סוג הודעה לא נתמך');
+  const data = typeof msg.data === 'string' ? msg.data : '';
+  if (!data || data.length > 5600000 || !/^[A-Za-z0-9+/=]+$/.test(data)) {
+    return actionError(client, 'הקובץ לא תקין');
+  }
+  const buf = Buffer.from(data, 'base64');
+  if (buf.length < 1 || buf.length > MAX_UPLOAD) {
+    return actionError(client, 'הקובץ גדול מדי (עד 4MB)');
+  }
+  const mime = String(msg.mime || '').split(';')[0].trim().toLowerCase().slice(0, 100);
+  let ext = '';
+  if (kind === 'image') {
+    ext = IMAGE_EXT[mime];
+    if (!ext) return actionError(client, 'סוג תמונה לא נתמך');
+  } else {
+    ext = 'bin';
+  }
+  if (!passFlood(client)) return actionError(client, 'שולחים מהר מדי, חכו רגע');
+
+  const stored = crypto.randomBytes(10).toString('hex') + '.' + ext;
+  try {
+    fs.writeFileSync(path.join(FILES_DIR, stored), buf);
+  } catch {
+    return actionError(client, 'לא הצלחתי לשמור את הקובץ');
+  }
+
+  const displayName = kind === 'file'
+    ? (cleanText(String(msg.name || '').replace(/[\\/\u0000-\u001f]/g, ' '), 100) || 'קובץ')
+    : ('תמונה.' + ext);
+  const storedMime = kind === 'image' ? mime : 'application/octet-stream';
+  const now = Date.now();
+  const info = q.insertMessage.run(fresh.id, fresh.name, fresh.color, '', now, kind, '', 0, stored, displayName, buf.length, storedMime);
+  broadcast({
+    type: 'message',
+    message: {
+      id: Number(info.lastInsertRowid),
+      userId: Number(fresh.id),
+      name: fresh.name,
+      color: fresh.color,
+      text: '',
+      ts: now,
+      kind,
+      audio: '',
+      duration: 0,
+      file: stored,
+      fileName: displayName,
+      fileSize: buf.length,
+      mime: storedMime,
       reactions: [],
     },
   });
@@ -1081,6 +1198,9 @@ wss.on('connection', (ws, req) => {
         return;
       case 'send_voice':
         handleSendVoice(client, msg);
+        return;
+      case 'send_file':
+        handleSendFile(client, msg);
         return;
       case 'react':
         handleReact(client, msg);

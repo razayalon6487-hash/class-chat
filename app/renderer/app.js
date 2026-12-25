@@ -29,8 +29,17 @@
     },
   };
 
+  const HAD_PRIOR_USE = (() => {
+    try {
+      return ['cc_session', 'cc_last_name', 'cc_bg', 'cc_server'].some((k) => localStorage.getItem(k) !== null);
+    } catch {
+      return false;
+    }
+  })();
+
   const DEFAULT_SERVER = 'https://class-chat-server-lod9.onrender.com';
   const PANEL_OWNER_NAME = 'justraz';
+  const APP_VERSION = '1.2.0';
   const GROUP_WINDOW_MS = 3 * 60 * 1000;
 
   const BG_PRESETS = [
@@ -72,6 +81,7 @@
     roles: [],
     userRoles: {},
     polls: [],
+    chatPollIds: new Set(),
     reactions: new Map(),
     profile: { userId: null, editing: false, draftAvatar: '' },
     pendingProfile: new Map(),
@@ -155,9 +165,9 @@
     fx.classList.toggle('on', !!on);
     if (on && !bambaFxReady) {
       bambaFxReady = true;
-      for (let i = 0; i < 30; i++) {
+      for (let i = 0; i < 42; i++) {
         const p = el('span', 'bamba-piece' + (i % 5 === 0 ? ' big' : ''));
-        const size = 14 + Math.random() * 22;
+        const size = 16 + Math.random() * 26;
         p.style.left = (Math.random() * 100).toFixed(2) + '%';
         p.style.width = size.toFixed(1) + 'px';
         p.style.height = (size * (0.8 + Math.random() * 0.35)).toFixed(1) + 'px';
@@ -474,6 +484,7 @@
     state.roles = [];
     state.userRoles = {};
     state.polls = [];
+    state.chatPollIds.clear();
     state.reactions.clear();
     state.serverVersion = null;
     state.warnAnnounced = false;
@@ -571,6 +582,7 @@
         store.remove('cc_session');
         showAuthScreen();
         showAuthError('פג התוקף של ההתחברות - התחבר שוב');
+        checkServerVersionFromHealth();
         return;
       }
       if (ev.code === 4003) {
@@ -615,10 +627,81 @@
     return false;
   }
 
+  function serverAtLeast(min) {
+    if (state.serverVersion === '') return false;
+    if (!state.serverVersion) return true;
+    const a = String(state.serverVersion).split('.').map((n) => Number(n) || 0);
+    const b = min.split('.').map((n) => Number(n) || 0);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return true;
+  }
+
+  function requireUploadServer() {
+    if (serverAtLeast('1.2.0')) return true;
+    toast('השרת לא מעודכן - צריך לעדכן את השרת כדי לשלוח תמונות וקבצים');
+    return false;
+  }
+
+  // ===================== עדכון חדש =====================
+
+  const noticedVersions = new Set();
+
+  function showNewVersionNotice(version) {
+    const ver = String(version || '').trim();
+    if (!ver || noticedVersions.has(ver)) return;
+    noticedVersions.add(ver);
+    const modal = $('#newver-modal');
+    if (!modal || !modal.classList.contains('hidden')) return;
+    $('#newver-text').textContent = 'גרסה ' + ver + ' הותקנה עכשיו.\nצריך להתחבר מחדש כדי להמשיך להשתמש באפליקציה.';
+    const btn = $('#btn-newver-ok');
+    btn.textContent = state.session ? 'התחבר מחדש' : 'הבנתי';
+    modal.classList.remove('hidden');
+  }
+
+  function checkAppVersionNotice() {
+    const prev = store.get('cc_seen_app', null);
+    store.set('cc_seen_app', APP_VERSION);
+    if (prev === null) {
+      if (HAD_PRIOR_USE) showNewVersionNotice(APP_VERSION);
+      return;
+    }
+    if (prev !== APP_VERSION) showNewVersionNotice(APP_VERSION);
+  }
+
+  function checkServerVersionNotice(version) {
+    if (!version) return;
+    const prev = store.get('cc_seen_server', null);
+    store.set('cc_seen_server', version);
+    if (prev === null) {
+      if (HAD_PRIOR_USE) showNewVersionNotice(version);
+      return;
+    }
+    if (prev !== version) showNewVersionNotice(version);
+  }
+
+  function dismissNewVersionNotice() {
+    $('#newver-modal').classList.add('hidden');
+    if (state.session) logout();
+  }
+
+  async function checkServerVersionFromHealth() {
+    try {
+      const res = await fetch(endpoints().http + '/', { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) return;
+      const info = await res.json();
+      if (info && typeof info.version === 'string') checkServerVersionNotice(info.version);
+    } catch {}
+  }
+
   function handleServerEvent(data) {
     if (data.type === 'welcome') {
       state.serverVersion = typeof data.serverVersion === 'string' ? data.serverVersion : '';
       updateServerWarn();
+      checkServerVersionNotice(state.serverVersion);
       if (data.user && state.session) {
         state.session.user = data.user;
         store.set('cc_session', state.session);
@@ -636,13 +719,24 @@
       state.online = data.online || [];
       renderOnline();
       renderPollsBadge();
-      for (const msg of data.history || []) {
-        if (state.messageIds.has(msg.id)) {
-          state.reactions.set(Number(msg.id), Array.isArray(msg.reactions) ? msg.reactions : []);
-          const row = document.querySelector('.msg[data-id="' + Number(msg.id) + '"] .reactions');
-          if (row) fillReactionsRow(row, msg.id);
+      const timeline = [
+        ...(data.history || []).map((m) => ({ ts: Number(m.ts) || 0, msg: m })),
+        ...state.polls.map((p) => ({ ts: Number(p.createdAt) || 0, poll: p })),
+      ].sort((a, b) => a.ts - b.ts);
+      for (const item of timeline) {
+        if (item.msg) {
+          const msg = item.msg;
+          if (state.messageIds.has(msg.id)) {
+            state.reactions.set(Number(msg.id), Array.isArray(msg.reactions) ? msg.reactions : []);
+            const row = document.querySelector('.msg[data-id="' + Number(msg.id) + '"] .reactions');
+            if (row) fillReactionsRow(row, msg.id);
+          } else {
+            appendMessage(msg, false);
+          }
         } else {
-          appendMessage(msg, false);
+          const node = document.querySelector('#messages .poll-msg[data-poll-id="' + item.poll.id + '"]');
+          if (node) updateChatPollNode(node, item.poll);
+          else appendPollCard(item.poll, false);
         }
       }
       scrollToBottom(true);
@@ -725,6 +819,7 @@
     $('#btn-send').disabled = !enabled;
     $('#msg-input').disabled = !enabled;
     $('#btn-mic').disabled = !enabled;
+    $('#btn-more').disabled = !enabled;
     if (!enabled && state.rec) stopRecording(true);
   }
 
@@ -861,6 +956,17 @@
     return endpoints().http + '/voice/' + encodeURIComponent(audio);
   }
 
+  function fileUrl(file) {
+    return endpoints().http + '/file/' + encodeURIComponent(file);
+  }
+
+  function fmtBytes(n) {
+    const b = Number(n) || 0;
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+    return (b / 1024 / 1024).toFixed(2) + ' MB';
+  }
+
   function fmtDuration(sec) {
     const s = Math.max(0, Math.round(Number(sec) || 0));
     return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -957,6 +1063,65 @@
     return bubble;
   }
 
+  function openImageLightbox(src, alt) {
+    const modal = $('#img-modal');
+    const img = $('#img-modal-img');
+    img.src = src;
+    img.alt = alt || '';
+    modal.classList.remove('hidden');
+  }
+
+  function closeImageLightbox() {
+    const modal = $('#img-modal');
+    if (!modal || modal.classList.contains('hidden')) return;
+    modal.classList.add('hidden');
+    $('#img-modal-img').src = '';
+  }
+
+  function buildImageBubble(msg) {
+    const bubble = el('div', 'bubble image-bubble');
+    const src = fileUrl(msg.file);
+    const img = el('img', 'chat-image');
+    img.src = src;
+    img.alt = msg.fileName || 'תמונה';
+    img.loading = 'lazy';
+    img.addEventListener('click', () => openImageLightbox(src, img.alt));
+    img.addEventListener('load', () => {
+      if (isNearBottom()) scrollToBottom(true);
+    });
+    bubble.append(img, el('span', 'bubble-time', fmtTime(msg.ts)));
+    return bubble;
+  }
+
+  async function downloadChatFile(msg) {
+    try {
+      const res = await fetch(fileUrl(msg.file));
+      if (!res.ok) throw new Error('bad');
+      const blob = await res.blob();
+      const obj = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = obj;
+      a.download = String(msg.fileName || 'file').replace(/[\\/:*?"<>|]/g, '_');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(obj), 15000);
+    } catch {
+      toast('לא הצלחתי להוריד את הקובץ');
+    }
+  }
+
+  function buildFileBubble(msg) {
+    const bubble = el('button', 'bubble file-bubble');
+    bubble.type = 'button';
+    bubble.title = 'לחצו להורדת הקובץ';
+    const info = el('span', 'file-info');
+    info.append(el('span', 'file-name', msg.fileName || 'קובץ'), el('span', 'file-sub', fmtBytes(msg.fileSize) + ' · ' + fmtTime(msg.ts)));
+    bubble.append(el('span', 'file-ico', '📎'), info, el('span', 'file-dl', '⬇'));
+    bubble.addEventListener('click', () => downloadChatFile(msg));
+    return bubble;
+  }
+
   function buildMessageNode(msg, mine, grouped) {
     const wrap = el('div', 'msg ' + (mine ? 'mine' : 'other') + (grouped ? ' cont' : ''));
     wrap.dataset.id = String(msg.id);
@@ -984,6 +1149,10 @@
 
     if (msg.kind === 'voice' && msg.audio) {
       body.appendChild(buildVoiceBubble(msg));
+    } else if (msg.kind === 'image' && msg.file) {
+      body.appendChild(buildImageBubble(msg));
+    } else if (msg.kind === 'file' && msg.file) {
+      body.appendChild(buildFileBubble(msg));
     } else {
       const bubble = el('div', 'bubble');
       bubble.appendChild(el('span', 'bubble-text', msg.text));
@@ -1042,7 +1211,7 @@
     const wasLast = !!node && node === all[all.length - 1];
     if (node) node.remove();
     if (wasLast) state.lastRender = { userId: null, ts: 0, dayKey: state.lastRender.dayKey };
-    if (!box.querySelector('.msg')) {
+    if (!box.querySelector('.msg') && !box.querySelector('.poll-msg')) {
       box.querySelectorAll('.day-sep').forEach((n) => n.remove());
       state.lastRender = { userId: null, ts: 0, dayKey: null };
       showEmptyState();
@@ -1055,7 +1224,7 @@
     state.reactions.clear();
     state.lastRender = { userId: null, ts: 0, dayKey: null };
     hideNewMsgBtn();
-    showEmptyState();
+    if (!document.querySelector('#messages .poll-msg')) showEmptyState();
   }
 
   function refreshUserAvatarAndName(userId) {
@@ -1176,6 +1345,71 @@
     hideNewMsgBtn();
     scrollToBottom(false);
     input.focus();
+  }
+
+  // ===================== תפריט 3 נקודות, תמונות וקבצים =====================
+
+  function closeMoreMenu() {
+    const menu = $('#more-menu');
+    if (menu) menu.classList.add('hidden');
+  }
+
+  function toggleMoreMenu() {
+    const menu = $('#more-menu');
+    if (!menu) return;
+    menu.classList.toggle('hidden');
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function onChatImagePicked(file) {
+    if (!file) return;
+    if (state.locked) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    if (!requireUploadServer()) return;
+    if (file.size > 12 * 1024 * 1024) return toast('התמונה גדולה מדי (עד 12MB)');
+    const dataUrl = await readFileAsDataUrl(file);
+    if (!dataUrl) return toast('לא הצלחתי לקרוא את התמונה');
+    let shrunk;
+    try {
+      shrunk = await shrinkImage(dataUrl, 1400, 0.85);
+    } catch {
+      return toast('לא הצלחתי לקרוא את התמונה');
+    }
+    const comma = shrunk.indexOf(',');
+    if (comma < 0) return toast('לא הצלחתי לקרוא את התמונה');
+    const mime = shrunk.slice(5, comma).split(';')[0].toLowerCase();
+    const data = shrunk.slice(comma + 1);
+    if (data.length > 5400000) return toast('התמונה גדולה מדי');
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    state.ws.send(JSON.stringify({ type: 'send_file', kind: 'image', name: file.name || 'image', mime, data }));
+    hideNewMsgBtn();
+    scrollToBottom(false);
+  }
+
+  async function onChatFilePicked(file) {
+    if (!file) return;
+    if (state.locked) return;
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    if (!requireUploadServer()) return;
+    if (!file.size) return toast('הקובץ ריק');
+    if (file.size > 4 * 1024 * 1024) return toast('הקובץ גדול מדי (עד 4MB)');
+    const dataUrl = await readFileAsDataUrl(file);
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return toast('לא הצלחתי לקרוא את הקובץ');
+    const data = dataUrl.slice(comma + 1);
+    const mime = (file.type || 'application/octet-stream').toLowerCase().slice(0, 100);
+    if (!canSend()) return toast('אין חיבור לשרת כרגע');
+    state.ws.send(JSON.stringify({ type: 'send_file', kind: 'file', name: file.name || 'קובץ', mime, data }));
+    hideNewMsgBtn();
+    scrollToBottom(false);
   }
 
   // ===================== הודעות קוליות =====================
@@ -1467,6 +1701,7 @@
     state.polls = (Array.isArray(polls) ? polls : []).map(normalizePoll);
     renderPollsBadge();
     if (pollsModalOpen()) renderPollsList();
+    syncChatPolls();
     if (announce) {
       const meId = myId();
       for (const p of state.polls) {
@@ -1496,66 +1731,123 @@
     return b;
   }
 
+  function buildPollCard(p) {
+    const me = state.session && state.session.user;
+    const isAdmin = !!(me && me.isAdmin);
+    const card = el('div', 'poll-card' + (p.closed ? ' closed' : ''));
+    const head = el('div', 'poll-head');
+    head.appendChild(el('div', 'poll-question', p.question));
+    head.appendChild(el('div', 'poll-meta', 'נשאל על ידי ' + p.creatorName + ' · ' + fmtTime(p.createdAt) + (p.closed ? ' · סגור' : '')));
+    card.appendChild(head);
+    const total = p.voters.reduce((sum, v) => sum + v.length, 0);
+    p.options.forEach((text, idx) => {
+      const voters = p.voters[idx] || [];
+      const count = voters.length;
+      const pct = total ? Math.round((count / total) * 100) : 0;
+      const mine = !!me && voters.includes(me.id);
+      const opt = el('button', 'poll-opt' + (mine ? ' mine' : '') + (p.closed ? ' is-closed' : ''));
+      opt.type = 'button';
+      opt.disabled = !!p.closed;
+      const bar = el('span', 'poll-bar');
+      bar.style.width = pct + '%';
+      const rowTop = el('span', 'poll-opt-row');
+      rowTop.append(
+        el('span', 'poll-opt-text', (mine ? '✓ ' : '') + text),
+        el('span', 'poll-opt-count', count + ' · ' + pct + '%')
+      );
+      opt.append(bar, rowTop);
+      opt.addEventListener('click', () => {
+        if (p.closed) return;
+        if (!canSend()) return toast('אין חיבור לשרת כרגע');
+        state.ws.send(JSON.stringify({ type: 'poll_vote', pollId: p.id, optionIdx: idx }));
+      });
+      card.appendChild(opt);
+    });
+    const foot = el('div', 'poll-foot');
+    foot.appendChild(el('span', 'poll-total', total ? total + ' הצביעו' : 'אף אחד עוד לא הצביע'));
+    const canManage = !!me && (isAdmin || p.createdBy === me.id);
+    if (canManage) {
+      foot.appendChild(pollMiniBtn(p.closed ? 'פתח מחדש' : 'סגור סקר', () => sendPollAdmin('poll_close', p.id)));
+      foot.appendChild(pollMiniBtn('מחק', async () => {
+        const val = await openAdminDialog({
+          title: 'מחיקת סקר',
+          hint: 'למחוק את הסקר "' + p.question + '"? אי אפשר לבטל את זה.',
+          input: false,
+          confirmText: 'מחק סקר',
+          danger: true,
+        });
+        if (val === null) return;
+        sendPollAdmin('poll_delete', p.id);
+      }, true));
+    }
+    card.appendChild(foot);
+    return card;
+  }
+
   function renderPollsList() {
     const wrap = $('#polls-list');
     if (!wrap) return;
     wrap.innerHTML = '';
-    const me = state.session && state.session.user;
-    const isAdmin = !!(me && me.isAdmin);
     if (!state.polls.length) {
       wrap.appendChild(el('div', 'adm-empty', 'עוד אין סקרים - צרו את הסקר הראשון!'));
       return;
     }
-    for (const p of state.polls) {
-      const card = el('div', 'poll-card' + (p.closed ? ' closed' : ''));
-      const head = el('div', 'poll-head');
-      head.appendChild(el('div', 'poll-question', p.question));
-      head.appendChild(el('div', 'poll-meta', 'נשאל על ידי ' + p.creatorName + ' · ' + fmtTime(p.createdAt) + (p.closed ? ' · סגור' : '')));
-      card.appendChild(head);
-      const total = p.voters.reduce((sum, v) => sum + v.length, 0);
-      p.options.forEach((text, idx) => {
-        const voters = p.voters[idx] || [];
-        const count = voters.length;
-        const pct = total ? Math.round((count / total) * 100) : 0;
-        const mine = !!me && voters.includes(me.id);
-        const opt = el('button', 'poll-opt' + (mine ? ' mine' : '') + (p.closed ? ' is-closed' : ''));
-        opt.type = 'button';
-        opt.disabled = !!p.closed;
-        const bar = el('span', 'poll-bar');
-        bar.style.width = pct + '%';
-        const rowTop = el('span', 'poll-opt-row');
-        rowTop.append(
-          el('span', 'poll-opt-text', (mine ? '✓ ' : '') + text),
-          el('span', 'poll-opt-count', count + ' · ' + pct + '%')
-        );
-        opt.append(bar, rowTop);
-        opt.addEventListener('click', () => {
-          if (p.closed) return;
-          if (!canSend()) return toast('אין חיבור לשרת כרגע');
-          state.ws.send(JSON.stringify({ type: 'poll_vote', pollId: p.id, optionIdx: idx }));
-        });
-        card.appendChild(opt);
-      });
-      const foot = el('div', 'poll-foot');
-      foot.appendChild(el('span', 'poll-total', total ? total + ' הצביעו' : 'אף אחד עוד לא הצביע'));
-      const canManage = !!me && (isAdmin || p.createdBy === me.id);
-      if (canManage) {
-        foot.appendChild(pollMiniBtn(p.closed ? 'פתח מחדש' : 'סגור סקר', () => sendPollAdmin('poll_close', p.id)));
-        foot.appendChild(pollMiniBtn('מחק', async () => {
-          const val = await openAdminDialog({
-            title: 'מחיקת סקר',
-            hint: 'למחוק את הסקר "' + p.question + '"? אי אפשר לבטל את זה.',
-            input: false,
-            confirmText: 'מחק סקר',
-            danger: true,
-          });
-          if (val === null) return;
-          sendPollAdmin('poll_delete', p.id);
-        }, true));
-      }
-      card.appendChild(foot);
-      wrap.appendChild(card);
+    for (const p of state.polls) wrap.appendChild(buildPollCard(p));
+  }
+
+  function buildChatPoll(p) {
+    const wrap = el('div', 'poll-msg');
+    wrap.dataset.pollId = String(p.id);
+    wrap.dataset.ts = String(p.createdAt || 0);
+    const tag = el('div', 'poll-msg-tag');
+    tag.append(el('span', 'poll-msg-ico', '📊'), el('span', '', 'סקר חדש · ' + p.creatorName + ' · ' + fmtTime(p.createdAt)));
+    wrap.append(tag, buildPollCard(p));
+    return wrap;
+  }
+
+  function appendPollCard(p, live) {
+    if (state.chatPollIds.has(p.id)) return;
+    const box = $('#messages');
+    const empty = $('#empty-state');
+    if (empty) empty.remove();
+    const wasNearBottom = isNearBottom();
+    box.appendChild(buildChatPoll(p));
+    state.chatPollIds.add(p.id);
+    state.lastRender = { userId: null, ts: 0, dayKey: state.lastRender.dayKey };
+    if (live) {
+      if (wasNearBottom) scrollToBottom(false);
+      else showNewMsgBtn();
     }
+  }
+
+  function updateChatPollNode(node, p) {
+    const fresh = buildChatPoll(p);
+    node.replaceWith(fresh);
+  }
+
+  function syncChatPolls() {
+    const box = $('#messages');
+    if (!box) return;
+    const ids = new Set(state.polls.map((p) => p.id));
+    for (const node of [...box.querySelectorAll('.poll-msg')]) {
+      const id = Number(node.dataset.pollId);
+      if (!ids.has(id)) {
+        node.remove();
+        state.chatPollIds.delete(id);
+      }
+    }
+    const wasNearBottom = isNearBottom();
+    let added = false;
+    for (const p of state.polls) {
+      const existing = box.querySelector('.poll-msg[data-poll-id="' + p.id + '"]');
+      if (existing) updateChatPollNode(existing, p);
+      else {
+        appendPollCard(p, false);
+        added = true;
+      }
+    }
+    if (added && wasNearBottom) scrollToBottom(false);
+    if (!box.querySelector('.msg') && !box.querySelector('.poll-msg')) showEmptyState();
   }
 
   function updatePollAddBtn() {
@@ -1614,7 +1906,7 @@
     if (options.length > 6) return toast('אפשר עד 6 אפשרויות');
     state.ws.send(JSON.stringify({ type: 'poll_create', question, options }));
     closePollNewModal();
-    toast('הסקר פורסם!');
+    toast('הסקר פורסם בצ\'אט!');
   }
 
   // ===================== עדכון גדול =====================
@@ -1808,7 +2100,7 @@
       const who = el('span', 'adm-msg-name', m.name);
       who.style.color = m.color;
       head.append(av, who, el('span', 'adm-msg-time', fmtTime(m.ts)));
-      body.append(head, el('div', 'adm-msg-text', m.kind === 'voice' ? '🎙️ הודעה קולית' : m.text));
+      body.append(head, el('div', 'adm-msg-text', m.kind === 'voice' ? '🎙️ הודעה קולית' : m.kind === 'image' ? '🖼️ תמונה' : m.kind === 'file' ? '📎 קובץ: ' + (m.fileName || 'קובץ') : m.text));
       row.append(body, admBtn('מחק', ICONS.trash, () => adminDeleteMessage(m), 'danger'));
       list.appendChild(row);
     }
@@ -2215,6 +2507,9 @@
     closeRoleModal();
     closeAssignModal();
     hideEmojiPicker();
+    closeMoreMenu();
+    closeImageLightbox();
+    $('#newver-modal').classList.add('hidden');
     if (state.rec) stopRecording(true);
     notices.queue = [];
     $('#notice-modal').classList.add('hidden');
@@ -2244,6 +2539,35 @@
       ev.preventDefault();
       sendMessage();
     });
+
+    $('#btn-more').addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleMoreMenu();
+    });
+    $('#btn-menu-poll').addEventListener('click', () => {
+      closeMoreMenu();
+      openPollNewModal();
+    });
+    $('#btn-menu-image').addEventListener('click', () => {
+      closeMoreMenu();
+      $('#chat-image-input').click();
+    });
+    $('#btn-menu-file').addEventListener('click', () => {
+      closeMoreMenu();
+      $('#chat-file-input').click();
+    });
+    $('#chat-image-input').addEventListener('change', (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (file) onChatImagePicked(file);
+    });
+    $('#chat-file-input').addEventListener('change', (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (file) onChatFilePicked(file);
+    });
+    $('#btn-newver-ok').addEventListener('click', dismissNewVersionNotice);
+    $('#img-modal').addEventListener('click', closeImageLightbox);
     $('#msg-input').addEventListener('input', autoResizeInput);
     $('#msg-input').addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
@@ -2356,10 +2680,14 @@
     document.addEventListener('click', (ev) => {
       const picker = $('#emoji-picker');
       if (!picker.classList.contains('hidden') && !picker.contains(ev.target)) hideEmojiPicker();
+      const menu = $('#more-menu');
+      if (!menu.classList.contains('hidden') && !ev.target.closest('.more-wrap')) closeMoreMenu();
     });
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
+      if (!$('#img-modal').classList.contains('hidden')) return closeImageLightbox();
+      if (!$('#more-menu').classList.contains('hidden')) return closeMoreMenu();
       if (!$('#emoji-picker').classList.contains('hidden')) return hideEmojiPicker();
       if (!$('#admin-dialog').classList.contains('hidden')) return closeAdminDialog(null);
       if (!$('#notice-modal').classList.contains('hidden')) return dismissNotice();
@@ -2397,6 +2725,7 @@
     } else {
       showAuthScreen();
     }
+    checkAppVersionNotice();
   }
 
   boot();
