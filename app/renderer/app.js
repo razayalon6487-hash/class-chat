@@ -39,7 +39,8 @@
 
   const DEFAULT_SERVER = 'https://class-chat-server-lod9.onrender.com';
   const PANEL_OWNER_NAME = 'justraz';
-  const APP_VERSION = '1.3.0';
+  const APP_VERSION = '1.4.0';
+  const DEFAULT_UPDATE_URL = 'https://github.com/razayalon6487-hash/class-chat/releases/latest/download/ClassChat-Setup.exe';
   const GROUP_WINDOW_MS = 3 * 60 * 1000;
 
   const TTL_OPTIONS = [
@@ -121,6 +122,12 @@
     searchPending: false,
     readsFor: null,
     deleteTarget: null,
+    // v1.4 - עדכון גרסה
+    appUpdate: null,
+    updating: false,
+    updateInstalling: false,
+    updatePercent: 0,
+    updateError: '',
   };
 
   function myId() {
@@ -514,6 +521,11 @@
     state.roles = [];
     state.userRoles = {};
     state.polls = [];
+    state.appUpdate = null;
+    state.updating = false;
+    state.updateInstalling = false;
+    state.updatePercent = 0;
+    state.updateError = '';
     state.chatPollIds.clear();
     state.reactions.clear();
     state.msgCache.clear();
@@ -538,13 +550,13 @@
     updateServerWarn();
     updateAdminButton();
     renderOnline();
-    renderPollsBadge();
     hideNewMsgBtn();
     $('#msg-input').value = '';
     autoResizeInput();
     state.reconnectAttempts = 0;
     state.reconnectDelay = 1000;
     setConnStatus('connecting', 'מתחבר...');
+    renderAppUpdate();
   }
 
   async function logout() {
@@ -779,7 +791,7 @@
       state.polls = (data.polls || []).map(normalizePoll);
       state.online = data.online || [];
       renderOnline();
-      renderPollsBadge();
+      applyAppUpdate(data.update || null);
       const timeline = [
         ...(data.history || []).map((m) => ({ ts: Number(m.ts) || 0, msg: m })),
         ...state.polls.map((p) => ({ ts: Number(p.createdAt) || 0, poll: p })),
@@ -847,6 +859,10 @@
       queueNotice(data.text);
     } else if (data.type === 'update') {
       showUpdateModal(data.text);
+    } else if (data.type === 'update_announced') {
+      applyAppUpdate(data.update || null, true);
+    } else if (data.type === 'update_cleared') {
+      applyAppUpdate(null);
     } else if (data.type === 'admin_open') {
       openAdminPanel();
     } else if (data.type === 'admin_denied') {
@@ -901,7 +917,7 @@
   }
 
   function updateComposer() {
-    const enabled = state.connOnline && !state.locked;
+    const enabled = state.connOnline && !state.locked && !updateLockActive();
     $('#btn-send').disabled = !enabled;
     $('#msg-input').disabled = !enabled;
     $('#btn-mic').disabled = !enabled;
@@ -1694,7 +1710,6 @@
     renderOnline();
     if (adminState.open) renderAdminUsers();
     if (state.profile.userId === id) renderProfile();
-    if (pollsModalOpen()) renderPollsList();
   }
 
   function onUserDeleted(userId) {
@@ -2656,20 +2671,6 @@
 
   // ===================== סקרים =====================
 
-  function pollsModalOpen() {
-    const m = $('#polls-modal');
-    return !!m && !m.classList.contains('hidden');
-  }
-
-  function openPollsModal() {
-    renderPollsList();
-    $('#polls-modal').classList.remove('hidden');
-  }
-
-  function closePollsModal() {
-    $('#polls-modal').classList.add('hidden');
-  }
-
   function normalizePoll(p) {
     const src = p && typeof p === 'object' ? p : {};
     const options = Array.isArray(src.options) ? src.options : [];
@@ -2685,8 +2686,6 @@
   function updatePolls(polls, announce) {
     const prev = new Set(state.polls.map((p) => p.id));
     state.polls = (Array.isArray(polls) ? polls : []).map(normalizePoll);
-    renderPollsBadge();
-    if (pollsModalOpen()) renderPollsList();
     syncChatPolls();
     if (announce) {
       const meId = myId();
@@ -2694,15 +2693,6 @@
         if (!prev.has(p.id) && p.createdBy !== meId) toast('סקר חדש: ' + p.question);
       }
     }
-  }
-
-  function renderPollsBadge() {
-    const id = myId();
-    const open = state.polls.filter((p) => !p.closed && !p.voters.some((v) => v.includes(id))).length;
-    const b = $('#polls-badge');
-    if (!b) return;
-    b.textContent = String(open);
-    b.classList.toggle('hidden', open === 0);
   }
 
   function sendPollAdmin(action, pollId) {
@@ -2768,17 +2758,6 @@
     }
     card.appendChild(foot);
     return card;
-  }
-
-  function renderPollsList() {
-    const wrap = $('#polls-list');
-    if (!wrap) return;
-    wrap.innerHTML = '';
-    if (!state.polls.length) {
-      wrap.appendChild(el('div', 'adm-empty', 'עוד אין סקרים - צרו את הסקר הראשון!'));
-      return;
-    }
-    for (const p of state.polls) wrap.appendChild(buildPollCard(p));
   }
 
   function buildChatPoll(p) {
@@ -2907,6 +2886,156 @@
     $('#update-modal').classList.add('hidden');
   }
 
+  // ===================== עדכון גרסה (בצע עדכון) =====================
+
+  function compareVersions(a, b) {
+    const pa = String(a || '').split('.').map((n) => Number(n) || 0);
+    const pb = String(b || '').split('.').map((n) => Number(n) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] || 0;
+      const y = pb[i] || 0;
+      if (x !== y) return x > y ? 1 : -1;
+    }
+    return 0;
+  }
+
+  function updateApplies(upd) {
+    if (!upd || typeof upd !== 'object' || !upd.title) return false;
+    if (!upd.version) return true;
+    return compareVersions(APP_VERSION, upd.version) < 0;
+  }
+
+  function updateLockActive() {
+    return updateApplies(state.appUpdate) && !!state.appUpdate.mandatory;
+  }
+
+  function updateTargetUrl(upd) {
+    const raw = upd && typeof upd.url === 'string' ? upd.url.trim() : '';
+    return raw || DEFAULT_UPDATE_URL;
+  }
+
+  function updateProgressText() {
+    if (state.updateError) return state.updateError;
+    if (!state.updating) return '';
+    if (state.updateInstalling) return 'ההורדה הושלמה - מתקין את העדכון ומפעיל את האפליקציה מחדש...';
+    if (state.updatePercent > 0) return 'מוריד את העדכון… ' + state.updatePercent + '%';
+    return 'מוריד את העדכון…';
+  }
+
+  function renderAppUpdate() {
+    const upd = state.appUpdate;
+    const active = updateApplies(upd);
+    const sideBtn = $('#btn-do-update');
+    if (sideBtn) {
+      sideBtn.classList.toggle('hidden', !(active && !upd.mandatory));
+      const label = $('#btn-do-update-label');
+      if (label) {
+        if (state.updating) {
+          label.textContent = state.updateInstalling
+            ? 'מתקין עדכון…'
+            : state.updatePercent > 0
+              ? 'מוריד עדכון… ' + state.updatePercent + '%'
+              : 'מוריד עדכון…';
+        } else {
+          label.textContent = 'בצע עדכון';
+        }
+      }
+      sideBtn.disabled = state.updating;
+    }
+
+    const installBtn = $('#btn-update-install');
+    if (installBtn) {
+      installBtn.disabled = state.updating;
+      installBtn.textContent = state.updating
+        ? state.updateInstalling ? 'מתקין…' : 'מוריד…'
+        : state.updateError ? 'נסה שוב' : 'התקן עדכון';
+    }
+    const status = $('#update-lock-status');
+    if (status) {
+      const text = updateProgressText();
+      status.textContent = text;
+      status.classList.toggle('hidden', !text);
+      status.classList.toggle('error', !!state.updateError);
+    }
+
+    const lock = $('#update-lock');
+    if (!lock) return;
+    if (active && upd.mandatory) {
+      $('#update-lock-title').textContent = upd.title;
+      $('#update-lock-text').textContent = upd.message || '';
+      const clearBtn = $('#btn-update-lock-clear');
+      const isAdmin = !!(state.session && state.session.user && state.session.user.isAdmin);
+      clearBtn.classList.toggle('hidden', !isAdmin);
+      clearBtn.disabled = state.updating;
+      const wasHidden = lock.classList.contains('hidden');
+      lock.classList.remove('hidden');
+      if (wasHidden) {
+        const ae = document.activeElement;
+        if (ae && typeof ae.blur === 'function') ae.blur();
+        closeMoreMenu();
+        hideMentionPop();
+      }
+    } else {
+      lock.classList.add('hidden');
+    }
+    updateComposer();
+    if (adminState.open) renderAdminUpdate();
+  }
+
+  function applyAppUpdate(upd, announce) {
+    const next = upd && typeof upd === 'object' && upd.title ? upd : null;
+    const before = JSON.stringify(state.appUpdate);
+    state.appUpdate = next;
+    if (before !== JSON.stringify(next)) {
+      state.updating = false;
+      state.updateInstalling = false;
+      state.updatePercent = 0;
+      state.updateError = '';
+    }
+    renderAppUpdate();
+    if (announce && updateApplies(next) && !next.mandatory) {
+      toast('עדכון חדש זמין: ' + next.title + ' - לחצו על "בצע עדכון" בצד');
+    }
+  }
+
+  function onUpdateProgress(data) {
+    if (!state.updating || !data) return;
+    if (data.phase === 'download') {
+      const pct = Math.max(0, Math.min(100, Number(data.percent) || 0));
+      if (pct !== state.updatePercent) {
+        state.updatePercent = pct;
+        renderAppUpdate();
+      }
+    } else if (data.phase === 'install') {
+      state.updateInstalling = true;
+      state.updatePercent = 100;
+      renderAppUpdate();
+    }
+  }
+
+  async function startAppUpdate() {
+    const upd = state.appUpdate;
+    if (!updateApplies(upd) || state.updating) return;
+    if (!window.desktop || typeof window.desktop.installUpdate !== 'function') {
+      toast('התקנת עדכון אוטומטית אפשרית רק מאפליקציית המחשב');
+      return;
+    }
+    state.updating = true;
+    state.updateInstalling = false;
+    state.updatePercent = 0;
+    state.updateError = '';
+    renderAppUpdate();
+    toast('מתחיל להוריד את העדכון...');
+    const res = await window.desktop.installUpdate(updateTargetUrl(upd));
+    if (!res || !res.ok) {
+      state.updating = false;
+      state.updateInstalling = false;
+      state.updateError = (res && res.error) || 'הורדת העדכון נכשלה';
+      renderAppUpdate();
+      toast('העדכון לא הצליח: ' + state.updateError);
+    }
+  }
+
   // ===================== פאנל המנהלים =====================
 
   const ICONS = {
@@ -2932,7 +3061,7 @@
     assignUser: null,
   };
 
-  const NEW_ADMIN_ACTIONS = new Set(['update_all', 'set_admin', 'role_create', 'role_update', 'role_delete', 'role_assign']);
+  const NEW_ADMIN_ACTIONS = new Set(['update_all', 'update_publish', 'update_clear', 'set_admin', 'role_create', 'role_update', 'role_delete', 'role_assign']);
 
   function adminRequest(action, params) {
     return new Promise((resolve) => {
@@ -2978,8 +3107,10 @@
     $('#admin-sec-users').classList.toggle('hidden', tab !== 'users');
     $('#admin-sec-roles').classList.toggle('hidden', tab !== 'roles');
     $('#admin-sec-messages').classList.toggle('hidden', tab !== 'messages');
+    $('#admin-sec-update').classList.toggle('hidden', tab !== 'update');
     $('#admin-sec-general').classList.toggle('hidden', tab !== 'general');
     if (tab === 'roles') renderAdminRoles();
+    if (tab === 'update') renderAdminUpdate();
   }
 
   async function refreshAdminData() {
@@ -3299,6 +3430,77 @@
     toast('העדכון נשלח לכל המחוברים!');
   }
 
+  function renderAdminUpdate() {
+    const box = $('#admin-update-current');
+    if (!box) return;
+    const upd = state.appUpdate;
+    box.innerHTML = '';
+    if (!upd) {
+      box.className = 'admin-update-current none';
+      box.appendChild(el('span', '', 'אין עדכון פעיל כרגע.'));
+    } else {
+      box.className = 'admin-update-current';
+      const line = el('div');
+      line.append(el('strong', '', 'עדכון פעיל: '), document.createTextNode(upd.title));
+      if (upd.mandatory) line.appendChild(el('span', 'admin-update-badge', 'חובה - נעול לכולם'));
+      box.appendChild(line);
+      const meta = [];
+      if (upd.version) meta.push('גרסה ' + upd.version);
+      if (upd.by) meta.push('פורסם על ידי ' + upd.by);
+      if (meta.length) box.appendChild(el('div', '', meta.join(' · ')));
+      if (upd.message) box.appendChild(el('div', '', upd.message));
+    }
+    const clearBtn = $('#btn-admin-upd-clear');
+    if (clearBtn) clearBtn.disabled = !upd || state.updating;
+  }
+
+  async function adminPublishUpdate() {
+    const title = $('#admin-upd-title').value.trim();
+    const message = $('#admin-upd-message').value.trim();
+    const version = $('#admin-upd-version').value.trim();
+    const url = $('#admin-upd-url').value.trim();
+    const mandatory = $('#admin-upd-mandatory').checked;
+    if (!title) return toast('כתוב שם לעדכון');
+    if (version && !/^\d+(\.\d+){1,3}$/.test(version)) return toast('גרסת עדכון לא תקינה - למשל 1.5.0');
+    if (url && !/^https?:\/\/\S+$/i.test(url)) return toast('קישור ההורדה חייב להתחיל ב-http או https');
+    if (mandatory) {
+      const ok = await openAdminDialog({
+        title: 'עדכון חובה',
+        hint: 'העדכון ינעל את המסך של כל המשתמשים (גם שלך) עם "יש עדכון חדש!" עד שילחצו על "התקן עדכון". אפשר לבטל מהכפתור "בטל עדכון (מנהל)" שעל מסך הנעילה.',
+        input: false,
+        confirmText: 'פרסם עדכון חובה',
+        danger: true,
+      });
+      if (ok === null) return;
+    }
+    const btn = $('#btn-admin-upd-publish');
+    btn.disabled = true;
+    const res = await adminRequest('update_publish', { title, message, version, url, mandatory });
+    btn.disabled = false;
+    if (!res.ok) return toast(res.error || 'לא הצלחתי לפרסם את העדכון');
+    applyAppUpdate(res.update || null);
+    $('#admin-upd-title').value = '';
+    $('#admin-upd-message').value = '';
+    $('#admin-upd-version').value = '';
+    $('#admin-upd-mandatory').checked = false;
+    toast(mandatory ? 'עדכון החובה פורסם והמסך ננעל לכולם!' : 'העדכון פורסם! הכפתור "בצע עדכון" הופיע אצל כולם');
+  }
+
+  async function adminClearUpdate() {
+    const val = await openAdminDialog({
+      title: 'ביטול העדכון',
+      hint: 'הכפתור "בצע עדכון" ייעלם מכל המשתמשים, ומסך הנעילה של עדכון חובה (אם יש) ייפתח.',
+      input: false,
+      confirmText: 'בטל עדכון',
+      danger: true,
+    });
+    if (val === null) return;
+    const res = await adminRequest('update_clear');
+    if (!res.ok) return toast(res.error || 'לא הצלחתי לבטל את העדכון');
+    applyAppUpdate(null);
+    toast('העדכון בוטל');
+  }
+
   async function adminToggleAdmin(u) {
     const makeAdmin = !u.isAdmin;
     const val = await openAdminDialog({
@@ -3481,13 +3683,13 @@
   function resetOverlays() {
     state.locked = false;
     $('#lock-screen').classList.add('hidden');
+    $('#update-lock').classList.add('hidden');
     const adr = adminDialogResolve;
     adminDialogResolve = null;
     $('#admin-dialog').classList.add('hidden');
     if (adr) adr(null);
     closeAdminPanel();
     closeProfile();
-    closePollsModal();
     closePollNewModal();
     hideUpdateModal();
     closeRoleModal();
@@ -3637,10 +3839,6 @@
       state.ws.send(JSON.stringify({ type: 'send', text: 'Panel' }));
     });
 
-    $('#btn-polls').addEventListener('click', openPollsModal);
-    $('#btn-polls-close').addEventListener('click', closePollsModal);
-    document.querySelector('#polls-modal .modal-backdrop').addEventListener('click', closePollsModal);
-    $('#btn-poll-new').addEventListener('click', openPollNewModal);
     $('#btn-poll-add-opt').addEventListener('click', () => addPollOptionRow(''));
     $('#btn-poll-create').addEventListener('click', submitPollCreate);
     $('#btn-poll-cancel').addEventListener('click', closePollNewModal);
@@ -3691,6 +3889,15 @@
     $('#btn-admin-clear').addEventListener('click', adminClearChat);
     $('#btn-admin-announce').addEventListener('click', adminAnnounce);
     $('#btn-admin-update').addEventListener('click', adminUpdateAll);
+    $('#btn-admin-upd-publish').addEventListener('click', adminPublishUpdate);
+    $('#btn-admin-upd-clear').addEventListener('click', adminClearUpdate);
+    $('#admin-upd-url').value = DEFAULT_UPDATE_URL;
+    $('#btn-do-update').addEventListener('click', startAppUpdate);
+    $('#btn-update-install').addEventListener('click', startAppUpdate);
+    $('#btn-update-lock-clear').addEventListener('click', adminClearUpdate);
+    if (window.desktop && typeof window.desktop.onUpdateProgress === 'function') {
+      window.desktop.onUpdateProgress(onUpdateProgress);
+    }
     $('#btn-admin-role-new').addEventListener('click', () => openRoleModal(null));
 
     $('#btn-role-x').addEventListener('click', closeRoleModal);
@@ -3769,6 +3976,8 @@
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
+      if (!$('#admin-dialog').classList.contains('hidden')) return closeAdminDialog(null);
+      if (updateLockActive()) return;
       if (!$('#img-modal').classList.contains('hidden')) return closeImageLightbox();
       if (!$('#del-msg-modal').classList.contains('hidden')) return closeDeleteMsgModal();
       if (!$('#reads-modal').classList.contains('hidden')) return closeReadsModal();
@@ -3780,13 +3989,11 @@
       if (!$('#more-menu').classList.contains('hidden')) return closeMoreMenu();
       if (!$('#ttl-menu').classList.contains('hidden')) return closeTtlMenu();
       if (!$('#emoji-picker').classList.contains('hidden')) return hideEmojiPicker();
-      if (!$('#admin-dialog').classList.contains('hidden')) return closeAdminDialog(null);
       if (!$('#notice-modal').classList.contains('hidden')) return dismissNotice();
       if (!$('#update-modal').classList.contains('hidden')) return hideUpdateModal();
       if (!$('#role-modal').classList.contains('hidden')) return closeRoleModal();
       if (!$('#assign-modal').classList.contains('hidden')) return closeAssignModal();
       if (!$('#poll-modal').classList.contains('hidden')) return closePollNewModal();
-      if (!$('#polls-modal').classList.contains('hidden')) return closePollsModal();
       if (!$('#profile-modal').classList.contains('hidden')) return closeProfile();
       if (!$('#admin-panel').classList.contains('hidden')) return closeAdminPanel();
       closeTheme();

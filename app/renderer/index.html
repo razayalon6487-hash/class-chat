@@ -102,6 +102,15 @@
           <span>פאנל מנהלים</span>
         </button>
 
+        <button id="btn-do-update" class="side-admin-btn side-update-btn hidden" type="button" title="התקנת הגרסה החדשה אוטומטית">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span id="btn-do-update-label">בצע עדכון</span>
+        </button>
+
         <div class="sidebar-foot">
           <button id="me-btn" class="me me-btn" type="button" title="הפרופיל שלי" aria-label="הפרופיל שלי">
             <span id="me-avatar" class="avatar"></span>
@@ -129,10 +138,6 @@
             </button>
             <button id="btn-search" class="pill-btn" type="button" title="חיפוש מתקדם">
               🔍 <span class="pill-label">חיפוש</span>
-            </button>
-            <button id="btn-polls" class="pill-btn" type="button">
-              📊 <span class="pill-label">סקרים</span>
-              <span id="polls-badge" class="polls-badge hidden">0</span>
             </button>
             <button id="btn-theme" class="pill-btn" type="button" title="עיצוב הצ'אט">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -285,6 +290,25 @@
     </div>
   </div>
 
+  <!-- ===== עדכון חובה (נועל את המסך) ===== -->
+  <div id="update-lock" class="lock-screen update-lock hidden">
+    <div class="lock-card glass update-lock-card">
+      <div class="update-lock-badge">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v12"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <path d="M4 19h16"/>
+        </svg>
+      </div>
+      <h2>יש עדכון חדש!</h2>
+      <div id="update-lock-title" class="update-lock-title"></div>
+      <p id="update-lock-text" class="lock-msg"></p>
+      <button id="btn-update-install" type="button" class="primary-btn update-install-btn">התקן עדכון</button>
+      <div id="update-lock-status" class="update-lock-status hidden"></div>
+      <button id="btn-update-lock-clear" type="button" class="ghost-btn update-lock-clear hidden">בטל עדכון (מנהל)</button>
+    </div>
+  </div>
+
   <!-- ===== הודעה מהמנהל ===== -->
   <div id="notice-modal" class="modal hidden">
     <div class="modal-backdrop"></div>
@@ -358,22 +382,6 @@
           <button id="btn-profile-save" type="button" class="primary-btn">שמור פרופיל</button>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- ===== סקרים ===== -->
-  <div id="polls-modal" class="modal hidden">
-    <div class="modal-backdrop"></div>
-    <div class="modal-card glass polls-card">
-      <div class="modal-head">
-        <h2>סקרים בכיתה 📊</h2>
-        <button id="btn-polls-close" class="icon-btn" type="button" aria-label="סגור">✕</button>
-      </div>
-      <p class="polls-sub">מה דעת השכבה? הצביעו ותראו תוצאות בזמן אמת.</p>
-      <div class="polls-toolbar">
-        <button id="btn-poll-new" type="button" class="pill-btn">+ סקר חדש</button>
-      </div>
-      <div id="polls-list" class="polls-list"></div>
     </div>
   </div>
 
@@ -588,6 +596,7 @@
         <button type="button" class="admin-tab active" data-tab="users">משתמשים</button>
         <button type="button" class="admin-tab" data-tab="roles">תפקידים</button>
         <button type="button" class="admin-tab" data-tab="messages">הודעות</button>
+        <button type="button" class="admin-tab" data-tab="update">עדכון</button>
         <button type="button" class="admin-tab" data-tab="general">כללי</button>
       </nav>
 
@@ -614,6 +623,39 @@
             <button id="btn-admin-clear" type="button" class="ghost-btn danger">נקה את כל הצ'אט</button>
           </div>
           <div id="admin-messages-list" class="admin-messages-list"></div>
+        </section>
+
+        <section id="admin-sec-update" class="admin-section hidden">
+          <div class="admin-section-title">פרסום עדכון גרסה</div>
+          <p class="admin-info-line">אחרי שמפרסמים עדכון, כל המשתמשים מקבלים כפתור <strong>"בצע עדכון"</strong> בצד. אם מסמנים "עדכון חובה" - המסך של כולם ננעל עם "יש עדכון חדש!" וכפתור התקנה. לחיצה על הכפתור מורידה ומתקינה את הגרסה החדשה אוטומטית במקום הישנה.</p>
+
+          <div id="admin-update-current" class="admin-update-current"></div>
+
+          <label class="field">
+            <span>שם העדכון</span>
+            <input id="admin-upd-title" type="text" maxlength="80" placeholder="למשל: גרסה 1.5.0 - סקרים חדשים ומדבקות" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>מילים נוספות (לא חובה)</span>
+            <textarea id="admin-upd-message" rows="3" maxlength="600" placeholder="טקסט שיוצג מתחת לשם העדכון"></textarea>
+          </label>
+          <label class="field">
+            <span>גרסת היעד (לא חובה)</span>
+            <input id="admin-upd-version" type="text" maxlength="20" placeholder="למשל 1.5.0 - מי שכבר על הגרסה הזאת לא יראה את הכפתור" dir="ltr" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>קישור להורדת המתקין</span>
+            <input id="admin-upd-url" type="text" maxlength="500" placeholder="https://..." dir="ltr" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="admin-check">
+            <input id="admin-upd-mandatory" type="checkbox">
+            <span>עדכון חובה - נועל את המסך לכולם עד להתקנה</span>
+          </label>
+
+          <div class="admin-actions-row">
+            <button id="btn-admin-upd-publish" type="button" class="pill-btn update-btn">⬆️ פרסם עדכון</button>
+            <button id="btn-admin-upd-clear" type="button" class="ghost-btn danger" disabled>בטל עדכון פעיל</button>
+          </div>
         </section>
 
         <section id="admin-sec-general" class="admin-section hidden">
@@ -650,7 +692,7 @@
           <div class="admin-info">
             <p><strong>איך נכנסים לפאנל?</strong> רק מנהלים יכולים לפתוח את הפאנל: כותבים <code dir="ltr">Panel</code> בצ'אט ולוחצים Enter - ההודעה לא נשלחת לאף אחד והפאנל נפתח מיד.</p>
             <p><strong>איך מוסיפים מנהלים?</strong> בלשונית "משתמשים" לוחצים על "עשה מנהל" ליד המשתמש הרצוי. "הסר ניהול" מבטל את ההרשאה. אי אפשר לשנות את ההרשאה של עצמך.</p>
-            <p><strong>מה אפשר לעשות כאן?</strong> לחסום חשבונות, לנעול אותם עם הודעה משלך, לשנות שמות, לשלוח הודעות על המסך של משתמש מסוים או של כולם, לשלוח עדכון גדול לכל המחוברים, ליצור רולים זוהרים עם אייקונים ולשייך אותם למשתמשים, למחוק הודעות מהצ'אט ולמחוק חשבונות.</p>
+            <p><strong>מה אפשר לעשות כאן?</strong> לחסום חשבונות, לנעול אותם עם הודעה משלך, לשנות שמות, לשלוח הודעות על המסך של משתמש מסוים או של כולם, לשלוח עדכון גדול לכל המחוברים, לפרסם עדכון גרסה (בלשונית "עדכון" - כפתור "בצע עדכון" אצל כולם), ליצור רולים זוהרים עם אייקונים ולשייך אותם למשתמשים, למחוק הודעות מהצ'אט ולמחוק חשבונות.</p>
           </div>
         </section>
       </div>

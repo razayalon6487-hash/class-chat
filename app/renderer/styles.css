@@ -1524,7 +1524,7 @@ button {
 /* ===== דיאלוג פאנל ===== */
 
 #admin-dialog {
-  z-index: 90;
+  z-index: 99;
 }
 
 .dialog-card {
@@ -1711,20 +1711,6 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.polls-badge {
-  background: linear-gradient(135deg, #ff5c7a, #ff8a5c);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 800;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
-  padding: 0 5px;
-  box-shadow: 0 0 10px rgba(255, 92, 122, 0.6);
 }
 
 /* ===== הקלטה קולית ===== */
@@ -2135,31 +2121,155 @@ button {
   border-color: rgba(255, 200, 90, 0.8);
 }
 
-/* ===== סקרים ===== */
+/* ===== עדכון חובה (נועל את המסך) ===== */
 
-#polls-modal {
-  z-index: 60;
+.update-lock {
+  z-index: 98;
 }
 
-.polls-card {
-  width: min(560px, calc(100vw - 40px));
+.update-lock-card {
+  width: min(470px, 100%);
 }
 
-.polls-sub {
-  font-size: 13px;
+.update-lock-badge {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 14px;
+  border-radius: 22px;
+  display: grid;
+  place-items: center;
+  color: #d1fae5;
+  background: radial-gradient(circle at 30% 25%, rgba(45, 212, 160, 0.5), rgba(45, 212, 160, 0.12));
+  border: 1px solid rgba(45, 212, 160, 0.45);
+  box-shadow: 0 12px 30px rgba(45, 212, 160, 0.25);
+}
+
+.update-lock-title {
+  font-size: 17px;
+  font-weight: 800;
+  color: #a7f3d8;
+  margin-bottom: 10px;
+  word-break: break-word;
+}
+
+.update-lock-title:empty,
+#update-lock-text:empty {
+  display: none;
+}
+
+.update-lock-status {
+  margin-top: 12px;
+  font-size: 13.5px;
   color: var(--muted);
-  margin: 2px 0 12px;
+  line-height: 1.5;
 }
 
-.polls-toolbar {
-  margin-bottom: 12px;
+.update-lock-status.error {
+  color: #fecaca;
 }
 
-.polls-list {
+.update-lock-clear {
+  margin-top: 12px;
+  padding: 9px 18px;
+  font-size: 13px;
+}
+
+/* ===== פאנל מנהלים: פרסום עדכון ===== */
+
+.admin-info-line {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  margin: 0;
+}
+
+.admin-info-line strong {
+  color: var(--text);
+}
+
+.admin-update-current {
+  border-radius: 16px;
+  padding: 12px 16px;
+  background: rgba(45, 212, 160, 0.08);
+  border: 1px solid rgba(45, 212, 160, 0.35);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.admin-update-current.none {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border);
+}
+
+.admin-update-current strong {
+  color: var(--text);
+}
+
+.admin-update-badge {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: rgba(248, 113, 113, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.admin-check {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  gap: 9px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+  margin-bottom: 2px;
 }
+
+.admin-check input {
+  width: 17px;
+  height: 17px;
+  accent-color: #ef4444;
+  cursor: pointer;
+}
+
+#admin-sec-update .field {
+  margin-bottom: 0;
+}
+
+#admin-sec-update .field input {
+  padding: 10px 13px;
+  font-size: 14px;
+}
+
+#admin-sec-update textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 10px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+#admin-sec-update textarea::placeholder {
+  color: var(--faint);
+}
+
+#admin-sec-update textarea:focus {
+  border-color: rgba(124, 108, 255, 0.8);
+  box-shadow: 0 0 0 3px rgba(124, 108, 255, 0.22);
+}
+
+/* ===== סקרים ===== */
 
 .poll-card {
   border: 1px solid var(--border);
@@ -2655,7 +2765,7 @@ button {
   padding-top: 10px;
 }
 
-/* ===== הרשמה: שורת אווטאר + ביו באותה שורה ===== */
+/* ===== הרשמה: אווטאר בשורה נפרדת וביו מתחתיו ===== */
 
 #auth-screen {
   padding: 14px 24px;
@@ -2663,29 +2773,30 @@ button {
 
 #register-extra {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }
 
 #register-extra .avatar-pick {
+  margin-bottom: 2px;
+  gap: 14px;
+}
+
+#register-extra .avatar-pick-text {
   flex: 1;
-  min-width: 0;
-  margin-bottom: 0;
-  gap: 9px;
 }
 
 #register-extra .avatar-pick-text strong {
-  font-size: 12.5px;
+  font-size: 13.5px;
 }
 
 #register-extra .avatar-pick-text span {
-  font-size: 11px;
-  line-height: 1.35;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 #register-extra > .field {
-  flex: 1.05;
-  min-width: 0;
   margin-bottom: 0;
 }
 
@@ -2731,6 +2842,24 @@ button {
 
 .side-admin-btn:active {
   transform: translateY(0);
+}
+
+/* כפתור "בצע עדכון" בצד - מופיע רק כשיש עדכון */
+.side-update-btn {
+  border-color: rgba(80, 220, 170, 0.45);
+  background: linear-gradient(135deg, rgba(45, 212, 160, 0.22), rgba(34, 160, 238, 0.16));
+  color: #a7f3d8;
+}
+
+.side-update-btn:hover {
+  background: linear-gradient(135deg, rgba(45, 212, 160, 0.36), rgba(34, 160, 238, 0.26));
+  border-color: rgba(80, 220, 170, 0.75);
+}
+
+.side-update-btn:disabled {
+  opacity: 0.75;
+  cursor: default;
+  transform: none;
 }
 
 /* ===== תפריט 3 נקודות ===== */

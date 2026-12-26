@@ -9,7 +9,7 @@ const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = '0.0.0.0';
-const SERVER_VERSION = '1.3.0';
+const SERVER_VERSION = '1.4.0';
 const OWNER_NAME = 'justraz';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -122,6 +122,16 @@ db.exec(`
     role_id INTEGER NOT NULL,
     PRIMARY KEY (user_id, role_id)
   );
+  CREATE TABLE IF NOT EXISTS app_update (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    version TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL DEFAULT '',
+    mandatory INTEGER NOT NULL DEFAULT 0,
+    url TEXT NOT NULL DEFAULT '',
+    published_at INTEGER NOT NULL DEFAULT 0,
+    published_by TEXT NOT NULL DEFAULT ''
+  );
 `);
 
 function ensureColumn(table, column, ddl) {
@@ -169,6 +179,11 @@ const SCHEDULE_MIN_AHEAD = 1000;
 const SCHEDULE_MAX_AHEAD = 60 * 24 * 3600 * 1000;
 const MAX_SCHEDULED_PER_USER = 30;
 const SEARCH_LIMIT = 100;
+const UPDATE_VERSION_RE = /^\d+(?:\.\d+){1,3}$/;
+const UPDATE_URL_RE = /^https?:\/\/\S+$/i;
+const MAX_UPDATE_TITLE = 80;
+const MAX_UPDATE_MESSAGE = 600;
+const MAX_UPDATE_URL = 500;
 
 const q = {
   userByName: db.prepare('SELECT * FROM users WHERE name_lower = ?'),
@@ -287,6 +302,15 @@ const q = {
   insertUserRole: db.prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)'),
   deleteUserRole: db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?'),
   deleteUserRolesByUser: db.prepare('DELETE FROM user_roles WHERE user_id = ?'),
+  // app update
+  getUpdate: db.prepare('SELECT * FROM app_update WHERE id = 1'),
+  saveUpdate: db.prepare(
+    `INSERT INTO app_update (id, version, title, message, mandatory, url, published_at, published_by)
+     VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET version = excluded.version, title = excluded.title, message = excluded.message,
+       mandatory = excluded.mandatory, url = excluded.url, published_at = excluded.published_at, published_by = excluded.published_by`
+  ),
+  clearUpdate: db.prepare('DELETE FROM app_update WHERE id = 1'),
 };
 
 function hashPassword(password, salt) {
@@ -838,6 +862,22 @@ function broadcastPolls() {
   broadcast({ type: 'polls_update', polls: pollsData() });
 }
 
+// ===================== עדכון אפליקציה =====================
+
+function activeUpdateData() {
+  const r = q.getUpdate.get();
+  if (!r || !r.title) return null;
+  return {
+    version: r.version || '',
+    title: r.title,
+    message: r.message || '',
+    mandatory: !!r.mandatory,
+    url: r.url || '',
+    ts: Number(r.published_at) || 0,
+    by: r.published_by || '',
+  };
+}
+
 function cleanPollOptions(raw) {
   if (!Array.isArray(raw)) return null;
   const opts = raw.map((o) => cleanText(String(o ?? ''), 80)).filter((o) => o.length > 0);
@@ -942,6 +982,31 @@ function handleAdmin(client, msg) {
     removeVoiceFiles(files);
     removeDataFiles(dataFiles);
     broadcast({ type: 'messages_cleared' });
+    return reply(true);
+  }
+
+  if (action === 'update_publish') {
+    const title = cleanText(msg.title, MAX_UPDATE_TITLE);
+    const message = cleanText(msg.message, MAX_UPDATE_MESSAGE);
+    const version = cleanText(msg.version, 20);
+    const url = cleanText(msg.url, MAX_UPDATE_URL);
+    const mandatory = !!msg.mandatory;
+    if (!title) return reply(false, { error: 'כתוב שם לעדכון' });
+    if (version && !UPDATE_VERSION_RE.test(version)) {
+      return reply(false, { error: 'גרסת עדכון לא תקינה - למשל 1.5.0' });
+    }
+    if (url && !UPDATE_URL_RE.test(url)) {
+      return reply(false, { error: 'קישור ההורדה חייב להתחיל ב-http או https' });
+    }
+    q.saveUpdate.run(version, title, message, mandatory ? 1 : 0, url, now, me.name);
+    const update = activeUpdateData();
+    broadcast({ type: 'update_announced', update });
+    return reply(true, { update });
+  }
+
+  if (action === 'update_clear') {
+    q.clearUpdate.run();
+    broadcast({ type: 'update_cleared' });
     return reply(true);
   }
 
@@ -1535,6 +1600,7 @@ wss.on('connection', (ws, req) => {
     roles: rolesNow.roles,
     userRoles: rolesNow.userRoles,
     polls: pollsData(),
+    update: activeUpdateData(),
   }));
   broadcast({ type: 'presence', online: onlineList() }, ws);
 
